@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Assistente de Escrita IA - Copiloto</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        :root {
+            --primary: #6C5CE7;
+            --primary-gradient: linear-gradient(135deg, #6C5CE7, #a29bfe);
+            --accent: #FF4081;
+            --bg-color: #F8F9FA;
+            --text-dark: #2D3436;
+            --text-light: #636E72;
+            --green: #00B894;
+            --green-light: #E6F8F4;
+            --orange: #FDCB6E;
+            --orange-light: #FFF5E6;
+            --red: #FF7675;
+            --red-light: #FFECEC;
+            --blue: #0984e3;
+            --blue-light: #E3F2FD;
+            --purple: #9B59B6;
+            --purple-light: #F3E8FF;
+            --card-shadow: 0 8px 24px rgba(0,0,0,0.06);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Poppins', sans-serif; -webkit-tap-highlight-color: transparent; }
+
+        body { background-color: #e0e5ec; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+
+        .mobile-container {
+            width: 100%; max-width: 414px; height: 896px;
+            background-color: var(--bg-color); border-radius: 40px;
+            overflow: hidden; position: relative;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.2);
+            display: flex; flex-direction: column;
+        }
+
+        /* Header */
+        .detail-header {
+            background: white; padding: 40px 20px 15px;
+            display: flex; justify-content: space-between; align-items: center;
+            border-bottom: 1px solid #F1F2F6; z-index: 10;
+        }
+        .icon-btn { width: 35px; height: 35px; background: transparent; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--primary); font-size: 16px; cursor: pointer; border: none; }
+        
+        .header-title-area h2 { font-size: 16px; color: var(--text-dark); font-weight: 700; display: flex; align-items: center; gap: 5px; }
+        .header-title-area p { font-size: 10px; color: var(--text-light); }
+
+        /* Scroll Area */
+        .content-scroll {
+            flex: 1; overflow-y: auto; padding: 15px 15px 90px;
+            scrollbar-width: none; 
+        }
+        .content-scroll::-webkit-scrollbar { display: none; }
+
+        .card { background: white; border-radius: 16px; padding: 15px; box-shadow: var(--card-shadow); margin-bottom: 15px; border: 1px solid #F1F2F6; }
+        .section-title { font-size: 13px; font-weight: 700; color: var(--text-dark); margin: 15px 0 10px; display: flex; align-items: center; gap: 6px; }
+
+        /* Projeto Ativo */
+        .project-active { background: var(--green-light); border: 1px solid #B8E6D9; display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; border-radius: 12px; margin-bottom: 15px; }
+        .project-active h3 { font-size: 11px; color: var(--text-dark); font-weight: 600; margin-bottom: 2px; }
+        .project-active p { font-size: 9px; color: var(--text-light); }
+        .btn-swap { background: var(--green); color: white; border: none; padding: 6px 12px; border-radius: 8px; font-size: 10px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 4px; }
+
+        /* Templates */
+        .templates-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px; }
+        .template-card { padding: 12px; border-radius: 12px; border: 1px solid; display: flex; flex-direction: column; gap: 6px; cursor: pointer; position: relative; }
+        .template-card.active { border-color: var(--green); background: var(--green-light); box-shadow: 0 4px 10px rgba(0, 184, 148, 0.1); }
+        .template-card.active::after { content: '\f00c'; font-family: 'FontAwesome'; position: absolute; top: 10px; right: 10px; color: var(--green); font-size: 10px; background: white; border-radius: 50%; padding: 2px 4px; }
+        
+        .template-card.t1 { border-color: #B8E6D9; background: #F4FDF9; color: var(--green); }
+        .template-card.t2 { border-color: #FEE4B8; background: #FFFBF4; color: #d67e10; }
+        .template-card.t3 { border-color: #E2E8F0; background: #F8F9FA; color: var(--text-dark); }
+        .template-card.t4 { border-color: #E8D5F5; background: #FAF5FC; color: var(--purple); }
+        
+        .template-card i { font-size: 16px; margin-bottom: 4px; }
+        .template-card h4 { font-size: 10px; font-weight: 600; line-height: 1.2; }
+        .template-card p { font-size: 8px; color: var(--text-light); line-height: 1.2; }
+
+        /* Prévia do Documento */
+        .doc-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+        .doc-user { display: flex; align-items: center; gap: 8px; }
+        .doc-avatar { width: 28px; height: 28px; border-radius: 50%; background: #ddd; display: flex; align-items: center; justify-content: center; font-size: 12px; }
+        .doc-user-info h4 { font-size: 11px; color: var(--text-dark); font-weight: 600; }
+        .doc-user-info p { font-size: 8px; color: var(--text-light); }
+        
+        .tone-tags { display: flex; gap: 5px; }
+        .tone-tag { font-size: 8px; font-weight: 600; padding: 3px 8px; border-radius: 10px; border: 1px solid #E2E8F0; background: white; color: var(--text-light); cursor: pointer; }
+        .tone-tag.active { background: var(--green); color: white; border-color: var(--green); }
+
+        .preview-box { background: var(--bg-color); padding: 12px; border-radius: 8px; border: 1px solid #E2E8F0; font-size: 10px; color: var(--text-dark); line-height: 1.5; margin-bottom: 12px; }
+        .preview-box ul { margin-left: 15px; margin-top: 5px; margin-bottom: 5px; }
+        
+        .attachments { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 15px; }
+        .attachment-pill { display: flex; align-items: center; gap: 4px; font-size: 8px; padding: 4px 8px; background: white; border: 1px solid #E2E8F0; border-radius: 6px; color: var(--text-dark); }
+
+        .doc-actions { display: flex; gap: 8px; }
+        .btn-doc { flex: 1; padding: 10px; border-radius: 8px; font-size: 9px; font-weight: 600; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: 4px; border: 1px solid; }
+        .btn-doc.primary { background: var(--green); color: white; border-color: var(--green); }
+        .btn-doc.secondary { background: white; color: var(--text-dark); border-color: #E2E8F0; }
+
+        /* Chat Input */
+        .chat-input-wrapper { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
+        .chat-input { flex: 1; background: white; border: 1px solid #E2E8F0; border-radius: 20px; display: flex; align-items: center; padding: 8px 12px; gap: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.02); }
+        .chat-input input { flex: 1; border: none; background: transparent; font-size: 10px; outline: none; color: var(--text-dark); }
+        .chat-input i { color: var(--text-light); font-size: 14px; cursor: pointer; }
+        .btn-send-circle { background: var(--green); color: white; border-radius: 50%; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; font-size: 12px; cursor: pointer; border: none; }
+        .audio-link { font-size: 9px; color: var(--green); display: flex; align-items: center; gap: 4px; margin-bottom: 15px; margin-left: 5px; cursor: pointer; }
+
+        /* Seletores e Toggles */
+        .toggle-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #F1F2F6; font-size: 11px; color: var(--text-dark); }
+        .toggle-row:last-child { border-bottom: none; }
+        
+        .switch { position: relative; display: inline-block; width: 34px; height: 18px; }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #ccc; transition: .4s; border-radius: 34px; }
+        .slider:before { position: absolute; content: ""; height: 14px; width: 14px; left: 2px; bottom: 2px; background-color: white; transition: .4s; border-radius: 50%; }
+        input:checked + .slider { background-color: var(--green); }
+        input:checked + .slider:before { transform: translateX(16px); }
+
+        /* Lista Granular */
+        .receipt-check { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #F1F2F6; }
+        .receipt-check:last-child { border-bottom: none; }
+        .receipt-left { display: flex; align-items: center; gap: 10px; }
+        .checkbox-custom { width: 18px; height: 18px; border-radius: 4px; border: 2px solid #D1D8E0; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+        .checkbox-custom.checked { background: var(--green); border-color: var(--green); color: white; font-size: 10px; }
+        
+        .receipt-info h4 { font-size: 11px; color: var(--text-dark); font-weight: 600; }
+        .receipt-info p { font-size: 9px; color: var(--text-light); }
+        .receipt-badge { font-size: 8px; padding: 2px 6px; border-radius: 4px; font-weight: 600; margin-top: 3px; display: inline-block; }
+        .badge-green { background: var(--green-light); color: var(--green); }
+        .badge-orange { background: var(--orange-light); color: #d67e10; }
+        .receipt-value { font-size: 11px; font-weight: 700; color: var(--text-dark); }
+
+        /* Canais e Ações */
+        .channels-grid { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+        .btn-channel { flex: 1; min-width: 45%; padding: 8px 10px; border-radius: 8px; border: 1px solid #E2E8F0; background: white; font-size: 9px; font-weight: 600; color: var(--text-dark); display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+        .btn-channel i { color: var(--text-light); }
+
+        /* Histórico */
+        .history-item { border-bottom: 1px solid #F1F2F6; padding: 12px 0; display: flex; justify-content: space-between; align-items: center; }
+        .history-item:last-child { border-bottom: none; }
+        .history-info h4 { font-size: 10px; color: var(--text-dark); font-weight: 600; margin-bottom: 2px; }
+        .history-info p { font-size: 9px; color: var(--text-light); }
+        .history-badge { font-size: 8px; font-weight: 600; padding: 3px 8px; border-radius: 10px; }
+
+        /* Chat Bubble IA */
+        .chat-bubble { background: white; border-radius: 16px; padding: 12px; box-shadow: var(--card-shadow); display: flex; align-items: center; gap: 10px; border: 1px solid #F1F2F6; margin-top: 15px;}
+        .chat-bubble .avatar { width: 30px; height: 30px; background: var(--primary-gradient); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-size: 14px; }
+        .chat-bubble p { font-size: 9px; color: var(--text-dark); line-height: 1.3; }
+
+        /* Bottom Nav */
+        .bottom-nav { position: absolute; bottom: 0; width: 100%; height: 70px; background: white; display: flex; justify-content: space-around; align-items: center; border-top: 1px solid #F1F2F6; z-index: 20; }
+        .nav-item { color: #B2BEC3; font-size: 18px; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; }
+        .nav-item span { font-size: 9px; font-weight: 500; }
+        .nav-item.active { color: var(--green); }
+        .nav-badge { background: var(--accent); color: white; font-size: 8px; font-weight: bold; padding: 2px 5px; border-radius: 10px; position: absolute; top: -5px; right: -8px; }
+        .nav-item-wrapper { position: relative; }
+
+        /* Modal */
+        .modal-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); backdrop-filter: blur(5px); z-index: 100; display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.3s; }
+        .modal-overlay.active { opacity: 1; pointer-events: all; }
+        .modal-content { background: white; width: 80%; padding: 25px; border-radius: 25px; text-align: center; transform: scale(0.8); transition: 0.3s; }
+        .modal-overlay.active .modal-content { transform: scale(1); }
+        .modal-icon { font-size: 40px; color: var(--primary); margin-bottom: 15px; }
+        .modal-content h2 { font-size: 16px; color: var(--text-dark); margin-bottom: 10px; }
+        .modal-content p { font-size: 12px; color: var(--text-light); margin-bottom: 20px; }
+        .btn-close { background: var(--primary); color: white; border: none; padding: 12px 25px; border-radius: 12px; font-weight: 600; width: 100%; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div class="mobile-container">
+    
+    <header class="detail-header">
+        <button class="icon-btn" onclick="abrirModal('Voltar', 'Retornando...')"><i class="fas fa-chevron-left"></i></button>
+        <div class="header-title-area">
+            <h2>Assistente de Escrita IA 🪄✨</h2>
+            <p>Especialista Imobiliário & Obras • Conectado aos seus recibos</p>
+        </div>
+        <button class="icon-btn" onclick="abrirModal('Ajuda', 'Abrindo central de ajuda.')"><i class="fas fa-robot"></i></button>
+    </header>
+
+    <div class="content-scroll">
+        
+        <!-- Projeto Ativo -->
+        <div class="project-active">
+            <div>
+                <h3>Projeto Ativo: Obra Apto 102 • Sr. Cláudio</h3>
+                <p>(8 recibos auditados • R$ 12.450,00)</p>
+            </div>
+            <button class="btn-swap" onclick="abrirModal('Trocar Projeto', 'Selecione outro projeto para gerar documentos.')">Trocar <i class="fas fa-exchange-alt"></i></button>
+        </div>
+
+        <!-- Templates -->
+        <div class="section-title">Templates Inteligentes do Nicho ⚡</div>
+        <p style="font-size: 9px; color: var(--text-light); margin-bottom: 10px;">Selecione um modelo para começar</p>
+        
+        <div class="templates-grid">
+            <div class="template-card t1 active" onclick="abrirModal('Template Selecionado', 'Prestação de Contas selecionada.')">
+                <i class="fas fa-file-invoice-dollar"></i>
+                <h4>Prestação de Contas p/ Cliente</h4>
+                <p>Resumo financeiro e notas anexas</p>
+            </div>
+            <div class="template-card t2" onclick="abrirModal('Template Selecionado', 'Cobrança Amigável selecionada.')">
+                <i class="fas fa-envelope-open-text"></i>
+                <h4>Cobrança Amigável de Reembolso</h4>
+                <p>Notificação elegante de gastos</p>
+            </div>
+            <div class="template-card t3" onclick="abrirModal('Template Selecionado', 'Notificar Prestador selecionado.')">
+                <i class="fas fa-file-alt"></i>
+                <h4>Notificar Prestador (PIX/Nota)</h4>
+                <p>Solicitar nota ou PIX correto</p>
+            </div>
+            <div class="template-card t4" onclick="abrirModal('Template Selecionado', 'Relatório Semanal selecionado.')">
+                <i class="fas fa-chart-line"></i>
+                <h4>Relatório Semanal de Obra</h4>
+                <p>Compilado técnico para o cliente</p>
+            </div>
+        </div>
+
+        <!-- Prévia do Documento -->
+        <div class="section-title">Prévia do Documento Gerado 📄</div>
+        <p style="font-size: 9px; color: var(--text-light); margin-bottom: 10px;">Gerado por IA • Atualizado agora ✨</p>
+
+        <div class="card" style="padding: 15px;">
+            <div class="doc-header">
+                <div class="doc-user">
+                    <div class="doc-avatar">👨🏻‍💼</div>
+                    <div class="doc-user-info">
+                        <h4>Sr. Cláudio</h4>
+                        <p>Para: Sr. Cláudio (Cliente)</p>
+                    </div>
+                </div>
+                <div class="tone-tags">
+                    <div class="tone-tag active">Formal</div>
+                    <div class="tone-tag">Amigável</div>
+                    <div class="tone-tag">Firme</div>
+                </div>
+            </div>
+
+            <div class="preview-box">
+                Olá Sr. Cláudio, segue o resumo auditado da Obra Apto 102 (01/12 a 05/12):<br><br>
+                <ul>
+                    <li>Material Hidráulico e Elétrico (Depósito Central): R$ 1.240,00</li>
+                    <li>Pintura e Acabamento (Roberto Pintor): R$ 850,00</li>
+                </ul>
+                Total aprovado: R$ 2.090,00. Todos os comprovantes fiscais estão anexados.
+            </div>
+
+            <div class="attachments">
+                <div class="attachment-pill"><i class="fas fa-paperclip"></i> NF-e #8249_DepositoCentral.pdf</div>
+                <div class="attachment-pill"><i class="fas fa-paperclip"></i> Comprovante_PIX_Roberto.pdf</div>
+            </div>
+
+            <div class="doc-actions">
+                <button class="btn-doc primary" onclick="abrirModal('Enviando...', 'Abrindo WhatsApp para enviar ao Sr. Cláudio.')"><i class="fab fa-whatsapp"></i> Enviar no WhatsApp</button>
+                <button class="btn-doc secondary" onclick="abrirModal('Exportando...', 'Gerando PDF do documento.')"><i class="fas fa-download"></i> PDF</button>
+                <button class="btn-doc secondary" onclick="abrirModal('Copiado!', 'Texto copiado para a área de transferência.')"><i class="fas fa-copy"></i> Texto</button>
+            </div>
+        </div>
+
+        <!-- Input Chat -->
+        <div class="section-title">Peça algo à IA ou envie um áudio 🎙️</div>
+        <div class="chat-input-wrapper">
+            <div class="chat-input">
+                <i class="fas fa-microphone"></i>
+                <input type="text" placeholder='Peça algo (ex: "Cobrar nota da Souza Elétrica")...'>
+            </div>
+            <button class="btn-send-circle" onclick="abrirModal('Processando IA', 'A IA está analisando seu comando...')"><i class="fas fa-play"></i></button>
+        </div>
+        <div class="audio-link" onclick="abrirModal('Gravando', 'Gravando áudio...')"><i class="fas fa-microphone"></i> Gravar Áudio</div>
+
+        <!-- Seletor Granular -->
+        <div class="section-title">Seletor Granular de Recibos & Itens <i class="fas fa-list text-light"></i></div>
+        <p style="font-size: 9px; color: var(--text-light); margin-bottom: 10px;">Marque quais comprovantes entram no documento</p>
+
+        <div class="card" style="padding: 10px 15px;">
+            <div class="toggle-row">
+                <span>Omitir itens com alerta pendente</span>
+                <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+            </div>
+            
+            <div class="receipt-check">
+                <div class="receipt-left">
+                    <div class="checkbox-custom checked"><i class="fas fa-check"></i></div>
+                    <div class="receipt-info">
+                        <h4>NF-e #8249 • Depósito Central</h4>
+                        <span class="receipt-badge badge-green">Aprovado ✓</span>
+                    </div>
+                </div>
+                <div class="receipt-value">R$ 1.240,00</div>
+            </div>
+
+            <div class="receipt-check">
+                <div class="receipt-left">
+                    <div class="checkbox-custom checked"><i class="fas fa-check"></i></div>
+                    <div class="receipt-info">
+                        <h4>PIX • Roberto Pintor</h4>
+                        <span class="receipt-badge badge-green">Verificado ✓</span>
+                    </div>
+                </div>
+                <div class="receipt-value">R$ 850,00</div>
+            </div>
+
+            <div class="receipt-check">
+                <div class="receipt-left">
+                    <div class="checkbox-custom" onclick="this.classList.toggle('checked'); if(this.classList.contains('checked')) this.innerHTML='<i class=\'fas fa-check\'></i>'; else this.innerHTML='';"></div>
+                    <div class="receipt-info">
+                        <h4>Recibo • Souza Elétrica</h4>
+                        <span class="receipt-badge badge-orange">CNPJ Inapto ⚠</span>
+                    </div>
+                </div>
+                <div class="receipt-value">R$ 320,00</div>
+            </div>
+        </div>
+
+        <!-- Personalização -->
+        <div class="section-title">Personalização, Tradução & Assinatura <i class="fas fa-cog text-light"></i></div>
+        <div class="card" style="padding: 10px 15px;">
+            <div class="toggle-row">
+                <span>Traduzir códigos técnicos p/ linguagem simples</span>
+                <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+            </div>
+            <div class="toggle-row">
+                <span>Incluir assinatura e dados PIX p/ reembolso</span>
+                <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+            </div>
+            
+            <p style="font-size: 10px; font-weight: 600; color: var(--text-dark); margin-top: 15px; margin-bottom: 5px;">Canais e Ações Adicionais</p>
+            <div class="channels-grid">
+                <button class="btn-channel" onclick="abrirModal('E-mail', 'Abrindo cliente de e-mail...')"><i class="fas fa-envelope"></i> Enviar por E-mail</button>
+                <button class="btn-channel" onclick="abrirModal('Lembrete', 'Lembrete agendado para daqui a 48h.')"><i class="far fa-clock"></i> Agendar Lembrete (48h)</button>
+                <button class="btn-channel" style="min-width: 100%;" onclick="abrirModal('Rascunho', 'Documento salvo nos rascunhos.')"><i class="far fa-save"></i> Salvar Rascunho</button>
+            </div>
+        </div>
+
+        <!-- Histórico -->
+        <div class="section-title">Histórico de Comunicações & Rascunhos <i class="far fa-clock text-light"></i></div>
+        <div class="card" style="padding: 5px 15px;">
+            <div class="history-item">
+                <div class="history-info">
+                    <h4>05/12 • Prestação de Contas enviada p/ Sr. Cláudio</h4>
+                    <p>Via WhatsApp • 8 recibos anexados</p>
+                </div>
+                <span class="history-badge badge-green">Enviado ✓</span>
+            </div>
+            <div class="history-item">
+                <div class="history-info">
+                    <h4>03/12 • Cobrança de NF-e enviada p/ Souza Elétrica</h4>
+                    <p>Solicitação de nota válida</p>
+                </div>
+                <span class="history-badge badge-orange">Aguardando ⏳</span>
+            </div>
+        </div>
+
+        <!-- Chat Bubble IA -->
+        <div class="chat-bubble">
+            <div class="avatar"><i class="fas fa-robot"></i></div>
+            <p><strong>Copiloto IA:</strong> "Personalize os itens e canais acima. Tudo pronto para disparar!"</p>
+        </div>
+
+    </div>
+
+    <!-- Bottom Nav -->
+    <nav class="bottom-nav">
+        <div class="nav-item" onclick="abrirModal('Início', 'Voltando...')"><i class="fas fa-home"></i><span>Início</span></div>
+        <div class="nav-item" onclick="abrirModal('Recibos', 'Abrindo lista...')"><i class="fas fa-file-invoice"></i><span>Recibos</span></div>
+        <div class="nav-item" onclick="abrirModal('Auditar', 'Abrindo auditoria...')">
+            <div class="nav-item-wrapper"><i class="fas fa-search"></i><span class="nav-badge">3</span></div>
+            <span>Auditar</span>
+        </div>
+        <div class="nav-item active"><i class="fas fa-magic"></i><span>Assistente</span></div>
+        <div class="nav-item" onclick="abrirModal('Conquistas', 'Abrindo gamificação...')"><i class="fas fa-trophy"></i><span>Conquistas</span></div>
+    </nav>
+
+    <!-- Modal -->
+    <div class="modal-overlay" id="modal">
+        <div class="modal-content">
+            <div class="modal-icon"><i class="fas fa-robot"></i></div>
+            <h2 id="modal-title">Título</h2>
+            <p id="modal-desc">Descrição</p>
+            <button class="btn-close" onclick="fecharModal()">Entendi</button>
+        </div>
+    </div>
+
+</div>
+
+<script>
+    function abrirModal(title, desc) {
+        document.getElementById('modal-title').innerText = title;
+        document.getElementById('modal-desc').innerText = desc;
+        document.getElementById('modal').classList.add('active');
+    }
+    function fecharModal() {
+        document.getElementById('modal').classList.remove('active');
+    }
+</script>
+
+</body>
+</html>

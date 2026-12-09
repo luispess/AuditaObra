@@ -1,0 +1,121 @@
+let inMemoryAuthToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setAuthToken(token: string | null): void {
+  inMemoryAuthToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return inMemoryAuthToken;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+function buildAuthHeaders(existing?: HeadersInit): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (existing instanceof Headers) {
+    existing.forEach((v, k) => {
+      result[k] = v;
+    });
+  } else if (Array.isArray(existing)) {
+    for (const [k, v] of existing) {
+      result[k] = v;
+    }
+  } else if (existing) {
+    Object.assign(result, existing);
+  }
+
+  if (inMemoryAuthToken) {
+    result.Authorization = `Bearer ${inMemoryAuthToken}`;
+  }
+  return result;
+}
+
+export async function apiRequest<T>(url: string, options?: RequestInit): Promise<T> {
+  const headers = buildAuthHeaders(options?.headers);
+  if (!(options?.body instanceof FormData) && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  const res = await fetch(url, {
+    ...options,
+    headers,
+  });
+
+  if (res.status === 401 && unauthorizedHandler && !url.startsWith('/api/auth/')) {
+    unauthorizedHandler();
+  }
+
+  const rawText = await res.text();
+  const contentType = res.headers.get('content-type') || '';
+  const looksLikeHtml = contentType.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(rawText);
+
+  if (!res.ok) {
+    let message = `Erro HTTP ${res.status}`;
+    if (looksLikeHtml) {
+      message = `O servidor retornou uma resposta inesperada (HTTP ${res.status}) ao processar a solicitação. Tente novamente.`;
+    } else if (rawText) {
+      try {
+        const errBody = JSON.parse(rawText) as { error?: string };
+        if (errBody.error) message = errBody.error;
+      } catch {
+        message = rawText.slice(0, 180);
+      }
+    }
+    throw new Error(message);
+  }
+
+  if (looksLikeHtml) {
+    throw new Error('O servidor retornou HTML em vez de JSON. Atualize a página e tente novamente.');
+  }
+
+  try {
+    return JSON.parse(rawText) as T;
+  } catch {
+    throw new Error('Resposta inválida do servidor (formato não JSON).');
+  }
+}
+
+export async function downloadBlob(url: string, fallbackFilename: string, options?: RequestInit): Promise<void> {
+  const headers = buildAuthHeaders(options?.headers);
+  const res = await fetch(url, {
+    ...options,
+    headers,
+  });
+
+  if (res.status === 401 && unauthorizedHandler) {
+    unauthorizedHandler();
+  }
+
+  if (!res.ok) {
+    let message = `Erro ao baixar arquivo (${res.status})`;
+    try {
+      const rawText = await res.text();
+      const contentType = res.headers.get('content-type') || '';
+      const looksLikeHtml = contentType.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(rawText);
+      if (!looksLikeHtml && rawText) {
+        const errBody = JSON.parse(rawText) as { error?: string };
+        if (errBody.error) message = errBody.error;
+      }
+    } catch {
+      // ignore
+    }
+    throw new Error(message);
+  }
+
+  const blob = await res.blob();
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(objectUrl);
+}

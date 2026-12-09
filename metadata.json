@@ -1,0 +1,6 @@
+{
+  "name": "Copiloto de Obra & Imóvel",
+  "description": "Copiloto financeiro e auditor forense IA para gestão de obras, recibos fiscais, comprovantes PIX e prestação de contas.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

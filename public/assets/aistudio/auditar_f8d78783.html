@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Central de Auditoria - Copiloto IA</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        :root {
+            --primary: #6C5CE7;
+            --primary-gradient: linear-gradient(135deg, #6C5CE7, #a29bfe);
+            --accent: #FF4081;
+            --bg-color: #F8F9FA;
+            --text-dark: #2D3436;
+            --text-light: #636E72;
+            --green: #00B894;
+            --green-light: #E6F8F4;
+            --orange: #FDCB6E;
+            --orange-light: #FFF5E6;
+            --red: #FF7675;
+            --red-light: #FFECEC;
+            --blue: #0984e3;
+            --blue-light: #E3F2FD;
+            --card-shadow: 0 8px 24px rgba(0,0,0,0.06);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Poppins', sans-serif; -webkit-tap-highlight-color: transparent; }
+
+        body { background-color: #e0e5ec; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+
+        .mobile-container {
+            width: 100%; max-width: 414px; height: 896px;
+            background-color: var(--bg-color); border-radius: 40px;
+            overflow: hidden; position: relative;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.2);
+            display: flex; flex-direction: column;
+        }
+
+        /* Header */
+        .detail-header {
+            background: white; padding: 40px 20px 15px;
+            display: flex; justify-content: space-between; align-items: center;
+            border-bottom: 1px solid #F1F2F6; z-index: 10;
+        }
+        .icon-btn { width: 35px; height: 35px; background: transparent; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--primary); font-size: 16px; cursor: pointer; border: none; }
+        
+        .header-title-area { text-align: center; }
+        .header-title-area h2 { font-size: 16px; color: var(--text-dark); font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 5px; }
+        .header-title-area p { font-size: 10px; color: var(--text-light); }
+
+        /* Scroll Area */
+        .content-scroll {
+            flex: 1; overflow-y: auto; padding: 15px 15px 90px;
+            scrollbar-width: none; 
+        }
+        .content-scroll::-webkit-scrollbar { display: none; }
+
+        /* KPIs */
+        .kpi-grid { display: flex; gap: 8px; margin-bottom: 15px; }
+        .kpi-card { flex: 1; padding: 10px; border-radius: 12px; border: 1px solid #E2E8F0; background: white; }
+        
+        .kpi-card.risk { background: var(--orange-light); border-color: #FFEAA7; }
+        .kpi-card.savings { background: var(--green-light); border-color: #B8E6D9; }
+        .kpi-card.score { background: var(--blue-light); border-color: #B3E5FC; }
+
+        .kpi-card h4 { font-size: 9px; color: var(--text-light); font-weight: 600; margin-bottom: 2px; }
+        .kpi-card h2 { font-size: 14px; font-weight: 700; margin-bottom: 2px; }
+        .kpi-card.risk h2 { color: var(--red); }
+        .kpi-card.savings h2 { color: var(--green); }
+        .kpi-card.score h2 { color: var(--blue); }
+        .kpi-card p { font-size: 8px; color: var(--text-light); line-height: 1.2; }
+
+        /* Filtros */
+        .filters-scroll { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 15px; scrollbar-width: none; }
+        .filters-scroll::-webkit-scrollbar { display: none; }
+        .filter-pill { 
+            padding: 6px 12px; border-radius: 20px; font-size: 10px; font-weight: 600; 
+            border: 1px solid #E2E8F0; background: white; color: var(--text-dark); white-space: nowrap; cursor: pointer;
+        }
+        .filter-pill.active { background: var(--green); color: white; border-color: var(--green); }
+
+        /* Scan Card */
+        .scan-card { background: white; border-radius: 16px; padding: 15px; box-shadow: var(--card-shadow); margin-bottom: 15px; border: 1px solid #F1F2F6; }
+        .scan-title { font-size: 13px; font-weight: 600; color: var(--text-dark); margin-bottom: 2px; display: flex; align-items: center; gap: 5px; }
+        .scan-desc { font-size: 9px; color: var(--text-light); margin-bottom: 12px; }
+        
+        .btn-scan {
+            width: 100%; background: linear-gradient(90deg, #00B894, #55EFC4);
+            color: white; border: none; padding: 12px; border-radius: 10px;
+            font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px;
+            cursor: pointer; box-shadow: 0 4px 15px rgba(0, 184, 148, 0.3); margin-bottom: 12px; position: relative;
+        }
+        .scan-badge { position: absolute; top: -8px; right: 10px; background: white; color: var(--green); font-size: 8px; font-weight: 700; padding: 2px 6px; border-radius: 8px; border: 1px solid var(--green); }
+
+        .toggle-row { display: flex; justify-content: space-between; align-items: center; font-size: 10px; font-weight: 500; color: var(--text-dark); }
+        
+        /* Switch CSS */
+        .switch { position: relative; display: inline-block; width: 34px; height: 18px; }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #ccc; transition: .4s; border-radius: 34px; }
+        .slider:before { position: absolute; content: ""; height: 14px; width: 14px; left: 2px; bottom: 2px; background-color: white; transition: .4s; border-radius: 50%; }
+        input:checked + .slider { background-color: var(--green); }
+        input:checked + .slider:before { transform: translateX(16px); }
+
+        /* Alert Cards */
+        .alert-card { border-radius: 16px; padding: 15px; margin-bottom: 12px; border: 1px solid; }
+        .alert-card.danger { background: #FFF5F5; border-color: #FFCACA; }
+        .alert-card.warning { background: #FFFAF0; border-color: #FEE4B8; }
+        
+        .alert-title { font-size: 12px; font-weight: 700; display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+        .alert-card.danger .alert-title { color: var(--red); }
+        .alert-card.warning .alert-title { color: #d67e10; }
+        
+        .alert-subtitle { font-size: 9px; color: var(--text-light); margin-bottom: 10px; }
+        
+        .alert-box { background: white; padding: 10px; border-radius: 8px; font-size: 9px; color: var(--text-dark); margin-bottom: 10px; border: 1px solid #F1F2F6; display: flex; gap: 6px; }
+        .alert-box i { margin-top: 2px; }
+        .alert-box.red-text { color: var(--red); }
+        
+        .alert-actions { display: flex; gap: 8px; }
+        .btn-alert-outline { flex: 1; padding: 8px; border-radius: 8px; font-size: 9px; font-weight: 600; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: 4px; }
+        .btn-alert-solid { flex: 1; padding: 8px; border-radius: 8px; font-size: 9px; font-weight: 600; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: 4px; }
+
+        .danger .btn-alert-outline { background: white; border: 1px solid var(--green); color: var(--green); }
+        .danger .btn-alert-solid { background: white; border: 1px solid var(--red); color: var(--red); }
+        
+        .warning .btn-alert-outline { background: white; border: 1px solid #d67e10; color: #d67e10; }
+        .warning .btn-alert-solid { background: white; border: 1px solid var(--text-dark); color: var(--text-dark); }
+
+        /* Regras Automáticas */
+        .rules-card { background: white; border-radius: 16px; padding: 15px; box-shadow: var(--card-shadow); margin-bottom: 15px; border: 1px solid #F1F2F6; }
+        .rule-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #F1F2F6; font-size: 11px; color: var(--text-dark); }
+        .rule-item:last-child { border-bottom: none; }
+        .btn-link { font-size: 10px; color: var(--text-light); margin-top: 10px; display: flex; align-items: center; gap: 5px; cursor: pointer; text-decoration: none; }
+
+        /* Resumo */
+        .summary-card { background: white; border-radius: 16px; padding: 15px; box-shadow: var(--card-shadow); margin-bottom: 15px; border: 1px solid #F1F2F6; }
+        .summary-title { font-size: 13px; font-weight: 700; color: var(--text-dark); margin-bottom: 10px; }
+        .summary-content { background: var(--bg-color); padding: 12px; border-radius: 10px; border: 1px solid #E2E8F0; margin-bottom: 12px; }
+        .summary-content h4 { font-size: 11px; color: var(--green); display: flex; align-items: center; gap: 5px; margin-bottom: 4px; }
+        .summary-content p { font-size: 9px; color: var(--text-light); margin-bottom: 2px; }
+        
+        .btn-export-log { width: 100%; background: var(--green); color: white; border: none; padding: 10px; border-radius: 8px; font-size: 10px; font-weight: 600; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: 6px; }
+
+        /* Chat Bubble */
+        .chat-bubble { background: white; border-radius: 16px; padding: 12px; box-shadow: var(--card-shadow); display: flex; align-items: center; gap: 10px; border: 1px solid #F1F2F6; }
+        .chat-bubble .avatar { width: 30px; height: 30px; background: var(--primary-gradient); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-size: 14px; }
+        .chat-bubble p { font-size: 9px; color: var(--text-dark); line-height: 1.3; }
+
+        /* Bottom Nav */
+        .bottom-nav { position: absolute; bottom: 0; width: 100%; height: 70px; background: white; display: flex; justify-content: space-around; align-items: center; border-top: 1px solid #F1F2F6; z-index: 20; }
+        .nav-item { color: #B2BEC3; font-size: 18px; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; }
+        .nav-item span { font-size: 9px; font-weight: 500; }
+        .nav-item.active { color: var(--green); }
+        .nav-badge { background: var(--accent); color: white; font-size: 8px; font-weight: bold; padding: 2px 5px; border-radius: 10px; position: absolute; top: -5px; right: -8px; }
+        .nav-item-wrapper { position: relative; }
+
+        /* Modal */
+        .modal-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); backdrop-filter: blur(5px); z-index: 100; display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.3s; }
+        .modal-overlay.active { opacity: 1; pointer-events: all; }
+        .modal-content { background: white; width: 80%; padding: 25px; border-radius: 25px; text-align: center; transform: scale(0.8); transition: 0.3s; }
+        .modal-overlay.active .modal-content { transform: scale(1); }
+        .modal-icon { font-size: 40px; color: var(--primary); margin-bottom: 15px; }
+        .modal-content h2 { font-size: 16px; color: var(--text-dark); margin-bottom: 10px; }
+        .modal-content p { font-size: 12px; color: var(--text-light); margin-bottom: 20px; }
+        .btn-close { background: var(--primary); color: white; border: none; padding: 12px 25px; border-radius: 12px; font-weight: 600; width: 100%; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div class="mobile-container">
+    
+    <header class="detail-header">
+        <button class="icon-btn" onclick="abrirModal('Voltar', 'Retornando...')"><i class="fas fa-chevron-left"></i></button>
+        <div class="header-title-area">
+            <h2>Central de Auditoria IA 🛡️</h2>
+            <p>Auditor Forense • 3 pendências detectadas</p>
+        </div>
+        <button class="icon-btn" onclick="abrirModal('Ajuda', 'Abrindo central de ajuda.')"><i class="fas fa-robot"></i></button>
+    </header>
+
+    <div class="content-scroll">
+        
+        <!-- KPIs -->
+        <div class="kpi-grid">
+            <div class="kpi-card risk">
+                <h4>Em Risco:</h4>
+                <h2>R$ 925,00 <i class="fas fa-exclamation-triangle" style="font-size: 10px;"></i></h2>
+                <p>3 incidências ativas</p>
+            </div>
+            <div class="kpi-card savings">
+                <h4>Economia Mês:</h4>
+                <h2>R$ 1.150 <i class="fas fa-trophy" style="font-size: 10px;"></i></h2>
+                <p>Evitado em fraudes</p>
+            </div>
+            <div class="kpi-card score">
+                <h4>Score Integridade:</h4>
+                <h2>96% <i class="fas fa-check-circle" style="font-size: 10px;"></i></h2>
+                <p>Excelente • Nível 10</p>
+            </div>
+        </div>
+
+        <!-- Filtros -->
+        <div class="filters-scroll">
+            <div class="filter-pill active">Todos (3)</div>
+            <div class="filter-pill">PIX Agendado</div>
+            <div class="filter-pill">Duplicados</div>
+            <div class="filter-pill">CNPJ/Fiscal</div>
+            <div class="filter-pill">Sobrepreço</div>
+        </div>
+
+        <!-- Varredura Forense -->
+        <div class="scan-card">
+            <div class="scan-title">Varredura Forense Ativa <i class="fas fa-search text-light" style="font-size: 12px;"></i></div>
+            <div class="scan-desc">IA revisando metadados, chaves PIX e notas em tempo real</div>
+            
+            <button class="btn-scan" onclick="abrirModal('Varredura Iniciada 🔍', 'Analisando todos os recibos em busca de fraudes...')">
+                <span class="scan-badge">Lê em 3s!</span>
+                <i class="fas fa-bolt"></i> Rodar Auditoria Completa Agora
+            </button>
+            
+            <div class="toggle-row">
+                <span>Bloqueio Automático de PIX Agendado: ON</span>
+                <label class="switch">
+                    <input type="checkbox" checked>
+                    <span class="slider"></span>
+                </label>
+            </div>
+        </div>
+
+        <!-- Alerta 1: PIX Agendado -->
+        <div class="alert-card danger">
+            <div class="alert-title"><i class="fas fa-exclamation-triangle"></i> PIX Agendado (Não Liquidado) • R$ 420,00</div>
+            <div class="alert-subtitle">Prestador: Elétrica Silva • Obra Apto 102 • Agendado p/ 07/12</div>
+            
+            <div class="alert-box red-text">
+                <i class="fas fa-search"></i>
+                <span><strong>Alerta Forense:</strong> Comprovante de agendamento, não foi pago de fato. Risco de cancelamento.</span>
+            </div>
+            
+            <div class="alert-actions">
+                <button class="btn-alert-outline" onclick="abrirModal('Cobrando Prestador', 'IA gerou mensagem para o WhatsApp cobrando o PIX definitivo.')"><i class="fas fa-comments"></i> Cobrar PIX Definitivo (IA)</button>
+                <button class="btn-alert-solid" onclick="abrirModal('Rejeitado', 'Recibo rejeitado e removido do caixa.')">Rejeitar <i class="fas fa-times"></i></button>
+            </div>
+        </div>
+
+        <!-- Alerta 2: Duplicidade -->
+        <div class="alert-card warning">
+            <div class="alert-title"><i class="fas fa-copy"></i> Possível Duplicidade • R$ 185,00</div>
+            <div class="alert-subtitle">Depósito Central • Nota enviada 2x (03/12 e 05/12)</div>
+            
+            <div class="alert-box">
+                <i class="fas fa-file-invoice"></i>
+                <span><strong>99% Idênticas:</strong> Mesmo valor, data e itens (Cimento CP-II)</span>
+            </div>
+            
+            <div class="alert-actions">
+                <button class="btn-alert-outline" onclick="abrirModal('Mesclando', 'Cópia excluída com sucesso.')"><i class="fas fa-trash"></i> Mesclar / Excluir Cópia</button>
+                <button class="btn-alert-solid" onclick="abrirModal('Mantido', 'Ambos os recibos foram mantidos.')">Manter Ambas <i class="fas fa-check"></i></button>
+            </div>
+        </div>
+
+        <!-- Alerta 3: CNPJ Inapto -->
+        <div class="alert-card warning">
+            <div class="alert-title"><i class="fas fa-exclamation-triangle"></i> CNPJ Inapto & CNAE Divergente • R$ 320,00</div>
+            <div class="alert-subtitle">Souza Elétrica • CNPJ 23.456.789/0001-12 baixado na Receita Federal</div>
+            
+            <div class="alert-box red-text" style="background: #FFF5F5; border-color: #FFCACA;">
+                <i class="fas fa-ban"></i>
+                <span><strong>Irregular:</strong> CNPJ inativo/baixado. Prestador irregular fiscalmente.</span>
+            </div>
+            
+            <div class="alert-actions">
+                <button class="btn-alert-outline" onclick="abrirModal('Solicitando', 'E-mail de solicitação de nota válida enviado.')"><i class="fas fa-envelope"></i> Solicitar Nota Válida</button>
+                <button class="btn-alert-solid" onclick="abrirModal('Bloqueado', 'Fornecedor bloqueado para futuros lançamentos.')">Bloquear Fornecedor <i class="fas fa-lock"></i></button>
+            </div>
+        </div>
+
+        <!-- Alerta 4: Sobrepreço -->
+        <div class="alert-card warning">
+            <div class="alert-title" style="color: #d67e10;"><i class="fas fa-lightbulb"></i> Alerta de Sobrepreço • +12% (R$ 60,00)</div>
+            <div class="alert-subtitle">Depósito Central • Cabo Flexível 4mm 100m</div>
+            
+            <div class="alert-box">
+                <i class="fas fa-search"></i>
+                <span><strong>Auditoria Forense:</strong> Pago R$ 540,00 vs. Média Regional R$ 480,00</span>
+            </div>
+            
+            <div class="alert-actions">
+                <button class="btn-alert-outline" onclick="abrirModal('Negociando', 'IA enviou mensagem ao fornecedor pedindo desconto.')"><i class="fas fa-comments"></i> Negociar Desconto (IA)</button>
+                <button class="btn-alert-solid" onclick="abrirModal('Aceito', 'Valor aceito sem contestação.')">Aceitar Valor <i class="fas fa-check"></i></button>
+            </div>
+        </div>
+
+        <!-- Regras de Auditoria -->
+        <div class="rules-card">
+            <div class="summary-title">Regras de Auditoria Automática <i class="fas fa-cog text-light"></i></div>
+            
+            <div class="rule-item">
+                <span>Bloquear PIX Agendado automaticamente</span>
+                <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+            </div>
+            <div class="rule-item">
+                <span>Checar CNPJ & CNAE na Receita Federal</span>
+                <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+            </div>
+            <div class="rule-item">
+                <span>Alertar sobrepreço acima de 10%</span>
+                <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+            </div>
+            <div class="rule-item">
+                <span>Detectar itens pessoais / bebidas</span>
+                <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+            </div>
+            
+            <a href="#" class="btn-link" onclick="abrirModal('Configurações', 'Abrindo gerenciador de regras customizadas.')">
+                <i class="fas fa-cog"></i> Gerenciar Regras Customizadas
+            </a>
+        </div>
+
+        <!-- Resumo Concluído -->
+        <div class="summary-card">
+            <div class="summary-title">Resumo de Auditorias Concluídas <i class="fas fa-check-circle" style="color: var(--green);"></i></div>
+            
+            <div class="summary-content">
+                <h4><i class="fas fa-check-circle"></i> 79 Recibos Aprovados sem Ressalvas</h4>
+                <p><i class="far fa-clock"></i> Última varredura: Hoje às 14:33</p>
+                <p>Economia estimada em fraudes e erros: <strong style="color: var(--green);">R$ 1.150,00</strong></p>
+            </div>
+            
+            <button class="btn-export-log" onclick="abrirModal('Exportando... 📄', 'Gerando PDF com o log completo de auditoria para o contador.')">
+                Exportar Log Forense para Contador (PDF) <i class="fas fa-download"></i>
+            </button>
+        </div>
+
+        <!-- Chat IA -->
+        <div class="chat-bubble">
+            <div class="avatar"><i class="fas fa-robot"></i></div>
+            <p><strong>Copiloto IA:</strong> "Tudo verificado por aqui. Alguma dúvida sobre as regras?"</p>
+        </div>
+
+    </div>
+
+    <!-- Bottom Nav -->
+    <nav class="bottom-nav">
+        <div class="nav-item" onclick="abrirModal('Início', 'Voltando...')"><i class="fas fa-home"></i><span>Início</span></div>
+        <div class="nav-item" onclick="abrirModal('Recibos', 'Abrindo lista...')"><i class="fas fa-file-invoice"></i><span>Recibos</span></div>
+        <div class="nav-item active">
+            <div class="nav-item-wrapper"><i class="fas fa-search"></i><span class="nav-badge">3</span></div>
+            <span>Auditar</span>
+        </div>
+        <div class="nav-item" onclick="abrirModal('Assistente', 'Abrindo assistente...')"><i class="fas fa-magic"></i><span>Assistente</span></div>
+        <div class="nav-item" onclick="abrirModal('Conquistas', 'Abrindo gamificação...')"><i class="fas fa-trophy"></i><span>Conquistas</span></div>
+    </nav>
+
+    <!-- Modal -->
+    <div class="modal-overlay" id="modal">
+        <div class="modal-content">
+            <div class="modal-icon"><i class="fas fa-robot"></i></div>
+            <h2 id="modal-title">Título</h2>
+            <p id="modal-desc">Descrição</p>
+            <button class="btn-close" onclick="fecharModal()">Entendi</button>
+        </div>
+    </div>
+
+</div>
+
+<script>
+    function abrirModal(title, desc) {
+        document.getElementById('modal-title').innerText = title;
+        document.getElementById('modal-desc').innerText = desc;
+        document.getElementById('modal').classList.add('active');
+    }
+    function fecharModal() {
+        document.getElementById('modal').classList.remove('active');
+    }
+</script>
+
+</body>
+</html>

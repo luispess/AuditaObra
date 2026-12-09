@@ -1,0 +1,20 @@
+{
+  "entities": {
+    "User": {
+      "id": "string",
+      "uid": "string",
+      "email": "string",
+      "name": "string",
+      "createdAt": "string"
+    }
+  },
+  "firestore": {
+    "paths": {
+      "users/{userId}": {
+        "schema": "User",
+        "read": "request.auth != null && request.auth.uid == userId",
+        "write": "request.auth != null && request.auth.uid == userId"
+      }
+    }
+  }
+}

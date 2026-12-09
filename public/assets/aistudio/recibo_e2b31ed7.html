@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Detalhes do Recibo - Copiloto IA</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        :root {
+            --primary: #6C5CE7;
+            --primary-gradient: linear-gradient(135deg, #6C5CE7, #a29bfe);
+            --accent: #FF4081;
+            --bg-color: #F8F9FA;
+            --text-dark: #2D3436;
+            --text-light: #636E72;
+            --green: #00B894;
+            --green-light: #E6F8F4;
+            --orange: #FDCB6E;
+            --orange-light: #FFF5E6;
+            --red: #FF7675;
+            --red-light: #FFECEC;
+            --blue: #0984e3;
+            --blue-light: #E3F2FD;
+            --card-shadow: 0 8px 24px rgba(0,0,0,0.06);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Poppins', sans-serif; -webkit-tap-highlight-color: transparent; }
+
+        body { background-color: #e0e5ec; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+
+        .mobile-container {
+            width: 100%; max-width: 414px; height: 896px;
+            background-color: var(--bg-color); border-radius: 40px;
+            overflow: hidden; position: relative;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.2);
+            display: flex; flex-direction: column;
+        }
+
+        /* Header Fixo */
+        .detail-header {
+            background: white; padding: 40px 20px 15px;
+            display: flex; justify-content: space-between; align-items: center;
+            border-bottom: 1px solid #F1F2F6; z-index: 10;
+        }
+        .detail-header h2 { font-size: 15px; color: var(--text-dark); font-weight: 600; }
+        .icon-btn { width: 35px; height: 35px; background: transparent; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--primary); font-size: 16px; cursor: pointer; border: none; }
+        .subtitle { text-align: center; font-size: 11px; color: var(--text-light); padding: 8px 0; background: white; border-bottom: 1px solid #F1F2F6;}
+
+        /* Scroll Area */
+        .content-scroll {
+            flex: 1; overflow-y: auto; padding: 15px 15px 90px;
+            scrollbar-width: none; 
+        }
+        .content-scroll::-webkit-scrollbar { display: none; }
+
+        .card { background: white; border-radius: 16px; padding: 15px; box-shadow: var(--card-shadow); margin-bottom: 15px; border: 1px solid #F1F2F6; }
+        .card-title { font-size: 13px; font-weight: 600; color: var(--text-dark); margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+        .text-light { color: var(--text-light); }
+
+        /* Alert Banner */
+        .alert-banner {
+            background: var(--orange-light); border: 1px solid var(--orange); color: #b37000;
+            padding: 10px 12px; border-radius: 10px; font-size: 11px; font-weight: 500;
+            display: flex; align-items: center; gap: 8px; margin-bottom: 15px;
+        }
+
+        /* Visualização do Documento */
+        .doc-viewer { display: flex; gap: 10px; margin-bottom: 10px; }
+        .doc-image {
+            flex: 1; height: 110px; background: #F1F2F6; border-radius: 12px; border: 2px dashed #D1D8E0;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            color: var(--text-light); font-size: 11px; position: relative;
+        }
+        .doc-image i { font-size: 20px; margin-bottom: 5px; color: var(--primary); }
+        .doc-badge { position: absolute; top: -8px; right: -8px; background: var(--red); color: white; font-size: 9px; font-weight: 700; padding: 3px 8px; border-radius: 10px; box-shadow: 0 2px 5px rgba(255, 118, 117, 0.4); }
+        .btn-outline { background: white; border: 1px solid #D1D8E0; padding: 8px 12px; border-radius: 10px; font-size: 11px; font-weight: 600; color: var(--text-dark); display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; justify-content: center;}
+
+        /* Dados Extraídos */
+        .total-highlight { font-size: 22px; color: var(--green); font-weight: 700; margin-bottom: 15px; }
+        .data-row { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid #F1F2F6; }
+        .data-row:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+        .data-label { color: var(--text-light); width: 40%; }
+        .data-value { color: var(--text-dark); font-weight: 500; text-align: right; width: 60%; }
+        .badge-green { background: var(--green-light); color: var(--green); padding: 2px 8px; border-radius: 6px; font-size: 10px; font-weight: 600; }
+        .badge-orange { background: var(--orange-light); color: #b37000; padding: 2px 6px; border-radius: 6px; font-size: 9px; font-weight: 600; }
+
+        /* Itens Discriminados */
+        .item-row { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-dark); padding: 8px 0; border-bottom: 1px dashed #F1F2F6; }
+        .item-row:last-child { border-bottom: none; }
+        .item-alert { color: var(--red); font-size: 10px; font-weight: 600; margin-left: 5px; }
+        .total-row { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; color: var(--text-dark); margin-top: 10px; padding-top: 10px; border-top: 2px solid #F1F2F6; }
+
+        /* Raio-X Antifraude */
+        .xray-list { display: flex; flex-direction: column; gap: 12px; }
+        .xray-item { display: flex; gap: 10px; font-size: 11px; }
+        .xray-icon { font-size: 14px; margin-top: 2px; }
+        .xray-text strong { display: block; color: var(--text-dark); font-weight: 600; margin-bottom: 2px; }
+        .xray-text span { color: var(--text-light); font-size: 10px; line-height: 1.4; display: block;}
+        .icon-check { color: var(--green); }
+        .icon-warn { color: #b37000; }
+        .icon-tip { color: var(--primary); }
+
+        /* Assistente de Escrita */
+        .ai-btn { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border-radius: 10px; border: 1px solid #E2E8F0; margin-bottom: 8px; cursor: pointer; }
+        .ai-btn-icon { width: 28px; height: 28px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 13px; flex-shrink: 0; }
+        .ai-btn-content h4 { font-size: 11px; color: var(--text-dark); font-weight: 600; margin-bottom: 2px; }
+        .ai-btn-content p { font-size: 9px; color: var(--text-light); line-height: 1.3; }
+        .bg-green { background: var(--green-light); color: var(--green); }
+        .bg-blue { background: var(--blue-light); color: var(--blue); }
+        .bg-orange { background: var(--orange-light); color: #b37000; }
+
+        /* Ações de Fluxo */
+        .action-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+        .btn-action { background: var(--bg-color); border: 1px solid #E2E8F0; border-radius: 8px; padding: 8px 5px; font-size: 9px; font-weight: 600; color: var(--text-dark); display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; }
+        .btn-action i { font-size: 13px; color: var(--primary); }
+        .action-row-bottom { display: flex; gap: 8px; }
+        .btn-report { flex: 1; background: var(--orange-light); color: #b37000; border: none; border-radius: 8px; padding: 10px; font-size: 10px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 5px; cursor: pointer; }
+        .btn-approve { flex: 2; background: var(--green); color: white; border: none; border-radius: 8px; padding: 10px; font-size: 10px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 5px; cursor: pointer; }
+
+        /* Timeline */
+        .timeline { position: relative; margin-left: 10px; border-left: 2px solid #E2E8F0; padding-left: 20px; }
+        .timeline-item { position: relative; margin-bottom: 15px; }
+        .timeline-item:last-child { margin-bottom: 0; }
+        .timeline-icon { position: absolute; left: -31px; top: 0; background: white; border-radius: 50%; font-size: 12px; width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; }
+        .timeline-icon.success { color: var(--green); }
+        .timeline-icon.warning { color: var(--orange); }
+        .timeline-content h4 { font-size: 10px; color: var(--text-dark); font-weight: 600; margin-bottom: 2px; line-height: 1.3;}
+        .timeline-content p { font-size: 9px; color: var(--text-light); }
+        .timeline-time { font-size: 9px; font-weight: 600; color: var(--primary); margin-right: 5px; }
+
+        /* Comentários */
+        .comment-user { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
+        .comment-avatar { width: 22px; height: 22px; border-radius: 50%; background: #ddd; display: flex; align-items: center; justify-content: center; font-size: 10px; }
+        .comment-meta { font-size: 9px; color: var(--text-light); }
+        .comment-bubble { background: var(--bg-color); padding: 10px; border-radius: 12px; border-top-left-radius: 2px; font-size: 10px; color: var(--text-dark); margin-bottom: 15px; }
+        .chat-input { background: var(--bg-color); border: 1px solid #E2E8F0; border-radius: 20px; display: flex; align-items: center; padding: 5px 10px; gap: 8px; }
+        .chat-input input { flex: 1; border: none; background: transparent; font-size: 10px; outline: none; color: var(--text-dark); }
+        .chat-input i { color: var(--text-light); font-size: 13px; cursor: pointer; }
+        .btn-send { background: #B2BEC3; color: white; border-radius: 50%; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 9px; }
+
+        /* Documentos */
+        .doc-item { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #F1F2F6; }
+        .doc-item:last-child { border-bottom: none; }
+        .doc-info { display: flex; align-items: center; gap: 10px; }
+        .doc-icon { width: 28px; height: 28px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 12px; }
+        .doc-icon.xml { background: #E3F2FD; color: var(--blue); }
+        .doc-icon.pdf { background: var(--red-light); color: var(--red); }
+        .doc-text h4 { font-size: 10px; color: var(--text-dark); font-weight: 600; }
+        .doc-text p { font-size: 8px; color: var(--text-light); }
+        .doc-item i.fa-download { color: var(--text-light); cursor: pointer; font-size: 12px;}
+
+        /* Impacto no Orçamento */
+        .budget-title { font-size: 11px; font-weight: 600; color: var(--text-dark); margin-bottom: 6px; }
+        .budget-bar { width: 100%; height: 6px; background: #F1F2F6; border-radius: 3px; overflow: hidden; margin-bottom: 8px; }
+        .budget-fill { height: 100%; background: var(--green); border-radius: 3px; }
+        .budget-values { font-size: 16px; font-weight: 700; color: var(--text-dark); margin-bottom: 4px; }
+        .budget-values span { font-size: 11px; color: var(--text-light); font-weight: 400; }
+        .budget-desc { font-size: 9px; color: var(--text-light); margin-bottom: 8px; }
+        .budget-badge { display: inline-block; background: var(--bg-color); padding: 4px 8px; border-radius: 6px; font-size: 9px; font-weight: 600; color: var(--text-dark); border: 1px solid #E2E8F0; }
+
+        /* Bottom Nav */
+        .bottom-nav { position: absolute; bottom: 0; width: 100%; height: 70px; background: white; display: flex; justify-content: space-around; align-items: center; border-top: 1px solid #F1F2F6; z-index: 20; }
+        .nav-item { color: #B2BEC3; font-size: 18px; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; }
+        .nav-item span { font-size: 9px; font-weight: 500; }
+        .nav-item.active { color: var(--primary); }
+        .nav-badge { background: var(--accent); color: white; font-size: 8px; font-weight: bold; padding: 2px 5px; border-radius: 10px; position: absolute; top: -5px; right: -8px; }
+        .nav-item-wrapper { position: relative; }
+
+        /* Modal */
+        .modal-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); backdrop-filter: blur(5px); z-index: 100; display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: 0.3s; }
+        .modal-overlay.active { opacity: 1; pointer-events: all; }
+        .modal-content { background: white; width: 80%; padding: 25px; border-radius: 25px; text-align: center; transform: scale(0.8); transition: 0.3s; }
+        .modal-overlay.active .modal-content { transform: scale(1); }
+        .modal-icon { font-size: 40px; color: var(--primary); margin-bottom: 15px; }
+        .modal-content h2 { font-size: 16px; color: var(--text-dark); margin-bottom: 10px; }
+        .modal-content p { font-size: 12px; color: var(--text-light); margin-bottom: 20px; }
+        .btn-close { background: var(--primary); color: white; border: none; padding: 12px 25px; border-radius: 12px; font-weight: 600; width: 100%; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div class="mobile-container">
+    
+    <header class="detail-header">
+        <button class="icon-btn" onclick="abrirModal('Voltar', 'Retornando...')"><i class="fas fa-chevron-left"></i></button>
+        <h2>Recibo #8249 • Obra Apto 102</h2>
+        <button class="icon-btn" onclick="abrirModal('Opções', 'Abrindo menu...')"><i class="fas fa-ellipsis-h"></i></button>
+    </header>
+    <div class="subtitle">Cupom Fiscal + Comprovante PIX • Cliente: Sr. Cláudio 🧾</div>
+
+    <div class="content-scroll">
+        
+        <div class="alert-banner">
+            <i class="fas fa-exclamation-triangle"></i>
+            <span>Alerta de Auditoria: Comprovante Agendado! (Requer atenção)</span>
+        </div>
+
+        <!-- 1. Visualização do Documento -->
+        <div class="card">
+            <div class="card-title">Visualização do Documento 📸</div>
+            <div class="doc-viewer">
+                <div class="doc-image" onclick="abrirModal('Zoom', 'Ampliando cupom...')">
+                    <i class="fas fa-receipt"></i><span>Cupom Fiscal</span>
+                    <span class="doc-badge">R$ 1.240,00</span>
+                </div>
+                <div class="doc-image" onclick="abrirModal('Zoom', 'Ampliando PIX...')">
+                    <i class="fas fa-money-check-alt"></i><span>Comprovante PIX</span>
+                    <span class="doc-badge" style="background: var(--orange);">Agendado</span>
+                </div>
+            </div>
+            <div style="display: flex; gap: 10px;">
+                <button class="btn-outline" style="flex: 1;"><i class="fas fa-search-plus"></i> Zoom / Original</button>
+                <button class="btn-outline" style="flex: 1;"><i class="fas fa-sync-alt"></i> Escanear novamente</button>
+            </div>
+        </div>
+
+        <!-- 2. Dados Extraídos -->
+        <div class="card">
+            <div class="card-title">Dados Extraídos pela IA <span class="badge-green">Auditado em 3s ⚡</span></div>
+            <div class="total-highlight">R$ 1.240,00</div>
+            <div class="data-row"><span class="data-label">Emitente</span><span class="data-value">Depósito Central de Materiais Ltda<br><small>CNPJ: 12.345.678/0001-90 • Ativo ✓</small></span></div>
+            <div class="data-row"><span class="data-label">Data & Hora</span><span class="data-value">05/12/2026 às 14:32</span></div>
+            <div class="data-row"><span class="data-label">Forma Pgto.</span><span class="data-value">PIX (Chave CNPJ) • <span class="badge-orange">AGENDADO</span></span></div>
+            <div class="data-row"><span class="data-label">Centro de Custo</span><span class="data-value">Obra Apto 102 • Hidráulica & Elétrica 🛠️</span></div>
+        </div>
+
+        <!-- 3. Itens Discriminados -->
+        <div class="card">
+            <div class="card-title">Itens Discriminados <i class="fas fa-chevron-up text-light" style="font-size: 12px;"></i></div>
+            <div class="item-row"><span>10 un - Tubo PVC Tigre 50mm</span><span>R$ 320,00</span></div>
+            <div class="item-row"><span>05 un - Cimento Votoran CP-II</span><span>R$ 195,00</span></div>
+            <div class="item-row"><span>02 un - Cabo Flexível 4mm <i class="fas fa-exclamation-triangle item-alert"></i></span><span style="color: var(--red); font-weight: 600;">R$ 540,00</span></div>
+            <div class="item-row"><span>01 un - Caixa de Passagem</span><span>R$ 185,00</span></div>
+            <div class="total-row"><span>Total (Desc: R$ 0,00)</span><span>R$ 1.240,00</span></div>
+        </div>
+
+        <!-- 4. Raio-X Antifraude -->
+        <div class="card">
+            <div class="card-title">Raio-X Antifraude <span class="badge-green" style="background: var(--primary); color: white;">Auditor Ativo</span></div>
+            <div class="xray-list">
+                <div class="xray-item">
+                    <i class="fas fa-check-circle xray-icon icon-check"></i>
+                    <div class="xray-text"><strong>CNPJ & Chave PIX</strong><span>Ativo, regular e compatível com atividade comercial.</span></div>
+                </div>
+                <div class="xray-item">
+                    <i class="fas fa-check-circle xray-icon icon-check"></i>
+                    <div class="xray-text"><strong>Verificação de Duplicidade</strong><span>Nenhum recibo idêntico encontrado.</span></div>
+                </div>
+                <div class="xray-item">
+                    <i class="fas fa-exclamation-triangle xray-icon icon-warn"></i>
+                    <div class="xray-text"><strong>Alerta de Pagamento</strong><span>O comprovante anexado é um AGENDAMENTO de PIX para 07/12, não uma transferência concluída!</span></div>
+                </div>
+                <div class="xray-item">
+                    <i class="fas fa-lightbulb xray-icon icon-tip"></i>
+                    <div class="xray-text"><strong>Preço vs. Mercado</strong><span>Cabo flexível está R$ 540 (média regional: R$ 480). Alerta de sobrepreço.</span></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 5. Assistente de Escrita -->
+        <div class="card">
+            <div class="card-title">Assistente de Escrita Contextual IA 🪄</div>
+            <div class="ai-btn" onclick="abrirModal('Gerando Texto', 'Texto gerado para o WhatsApp.')">
+                <div class="ai-btn-icon bg-green"><i class="fab fa-whatsapp"></i></div>
+                <div class="ai-btn-content">
+                    <h4>Gerar Prestação de Contas (Sr. Cláudio)</h4>
+                    <p>Olá Sr. Cláudio! Segue a prestação de contas de hoje: Material Hidráulico/Elétrico no valor de R$ 1.240,00...</p>
+                </div>
+            </div>
+            <div class="ai-btn" onclick="abrirModal('Cobrando Prestador', 'Cobrança redigida.')">
+                <div class="ai-btn-icon bg-blue"><i class="fas fa-file-invoice"></i></div>
+                <div class="ai-btn-content">
+                    <h4>Pedir Comprovante de PIX Definitivo</h4>
+                    <p>Redigir cobrança educada solicitando comprovante liquidado.</p>
+                </div>
+            </div>
+            <div class="ai-btn" onclick="abrirModal('Notificando', 'Mensagem enviada.')">
+                <div class="ai-btn-icon bg-orange"><i class="fas fa-exclamation-triangle"></i></div>
+                <div class="ai-btn-content">
+                    <h4>Notificar Fornecedor sobre divergência</h4>
+                    <p>Alerta de preço acima da média no Cabo Flexível.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- 6. Ações de Fluxo -->
+        <div class="card">
+            <div class="card-title">Ações de Fluxo & Contabilidade <i class="fas fa-cog text-light"></i></div>
+            <div class="action-grid">
+                <button class="btn-action" onclick="abrirModal('Editar', 'Abrindo edição...')"><i class="fas fa-pen"></i> Editar Dados</button>
+                <button class="btn-action" onclick="abrirModal('Mudar', 'Selecione o projeto...')"><i class="fas fa-folder"></i> Mudar Projeto</button>
+                <button class="btn-action" onclick="abrirModal('Contador', 'Enviando...')"><i class="fas fa-building"></i> Enviar p/ Contador</button>
+            </div>
+            <div class="action-row-bottom">
+                <button class="btn-report" onclick="abrirModal('Reportar', 'Relatando problema...')"><i class="fas fa-exclamation-triangle"></i> Reportar</button>
+                <button class="btn-approve" onclick="abrirModal('Aprovado! ✅', 'Recibo lançado no caixa.')">Aprovar & Lançar (R$ 1.240,00) <i class="fas fa-check"></i></button>
+            </div>
+        </div>
+
+        <!-- 7. Histórico e Trilha -->
+        <div class="card">
+            <div class="card-title">Histórico & Trilha de Auditoria <i class="far fa-clock text-light"></i></div>
+            <div class="timeline">
+                <div class="timeline-item">
+                    <div class="timeline-icon success"><i class="fas fa-check-circle"></i></div>
+                    <div class="timeline-content"><h4><span class="timeline-time">14:32</span> Enviado via WhatsApp por Mariana Silva</h4><p>Enviado do número (11) 98765-4321</p></div>
+                </div>
+                <div class="timeline-item">
+                    <div class="timeline-icon success"><i class="fas fa-check-circle"></i></div>
+                    <div class="timeline-content"><h4><span class="timeline-time">14:32</span> Leitura OCR & Validação Receita Federal concluída (3s)</h4><p>CNPJ 12.345.678/0001-90 ativo e regular</p></div>
+                </div>
+                <div class="timeline-item">
+                    <div class="timeline-icon warning"><i class="fas fa-exclamation-triangle"></i></div>
+                    <div class="timeline-content"><h4><span class="timeline-time">14:33</span> Alerta gerado: Comprovante PIX Agendado + Sobrepreço em Cabo Flexível</h4><p>Auditor Forense IA • Requer revisão manual antes de liquidar</p></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 8. Comentários -->
+        <div class="card">
+            <div class="card-title">Comentários & Notas da Equipe <i class="far fa-comments text-light"></i></div>
+            <div class="comment-user">
+                <div class="comment-avatar">👩🏻‍💼</div>
+                <div class="comment-meta"><strong>Mariana Silva</strong> • Há 5 min</div>
+            </div>
+            <div class="comment-bubble">Falar com Depósito Central antes de aprovar o cabo flexível</div>
+            <div class="chat-input">
+                <input type="text" placeholder="Adicionar observação ou áudio...">
+                <i class="fas fa-microphone" onclick="abrirModal('Áudio', 'Gravando...')"></i>
+                <i class="fas fa-paperclip" onclick="abrirModal('Anexo', 'Anexando...')"></i>
+                <div class="btn-send" onclick="abrirModal('Enviado', 'Comentário adicionado.')"><i class="fas fa-paper-plane"></i></div>
+            </div>
+        </div>
+
+        <!-- 9. Documentos Vinculados -->
+        <div class="card">
+            <div class="card-title">Documentos Vinculados <i class="fas fa-paperclip text-light"></i></div>
+            <div class="doc-item">
+                <div class="doc-info">
+                    <div class="doc-icon xml"><i class="fas fa-file-code"></i></div>
+                    <div class="doc-text"><h4>XML_NFe_8249.xml</h4><p>XML • 12 KB</p></div>
+                </div>
+                <i class="fas fa-download" onclick="abrirModal('Download', 'Baixando XML...')"></i>
+            </div>
+            <div class="doc-item">
+                <div class="doc-info">
+                    <div class="doc-icon pdf"><i class="fas fa-file-pdf"></i></div>
+                    <div class="doc-text"><h4>Comprovante_PIX_Original.pdf</h4><p>PDF • 184 KB</p></div>
+                </div>
+                <i class="fas fa-download" onclick="abrirModal('Download', 'Baixando PDF...')"></i>
+            </div>
+        </div>
+
+        <!-- 10. Impacto no Orçamento -->
+        <div class="card">
+            <div class="card-title">Impacto no Orçamento da Obra <i class="fas fa-chart-bar text-light"></i></div>
+            <div class="budget-title">Obra Apto 102 • Hidráulica & Elétrica</div>
+            <div class="budget-bar"><div class="budget-fill" style="width: 82%;"></div></div>
+            <div class="budget-values">R$ 13.690,00 <span>/ R$ 15.000,00</span></div>
+            <div class="budget-desc">+ R$ 1.240,00 adicionados (82% do teto planejado)</div>
+            <div class="budget-badge">R$ 1.310,00 disponíveis</div>
+        </div>
+
+    </div>
+
+    <!-- Bottom Nav -->
+    <nav class="bottom-nav">
+        <div class="nav-item" onclick="abrirModal('Início', 'Voltando...')"><i class="fas fa-home"></i><span>Início</span></div>
+        <div class="nav-item active"><i class="fas fa-file-invoice"></i><span>Recibos</span></div>
+        <div class="nav-item" onclick="abrirModal('Auditar', 'Abrindo...')">
+            <div class="nav-item-wrapper"><i class="fas fa-search"></i><span class="nav-badge">3</span></div>
+            <span>Auditar</span>
+        </div>
+        <div class="nav-item" onclick="abrirModal('Assistente', 'Abrindo...')"><i class="fas fa-magic"></i><span>Assistente</span></div>
+        <div class="nav-item" onclick="abrirModal('Conquistas', 'Abrindo...')"><i class="fas fa-trophy"></i><span>Conquistas</span></div>
+    </nav>
+
+    <!-- Modal -->
+    <div class="modal-overlay" id="modal">
+        <div class="modal-content">
+            <div class="modal-icon"><i class="fas fa-robot"></i></div>
+            <h2 id="modal-title">Título</h2>
+            <p id="modal-desc">Descrição</p>
+            <button class="btn-close" onclick="fecharModal()">Entendi</button>
+        </div>
+    </div>
+
+</div>
+
+<script>
+    function abrirModal(title, desc) {
+        document.getElementById('modal-title').innerText = title;
+        document.getElementById('modal-desc').innerText = desc;
+        document.getElementById('modal').classList.add('active');
+    }
+    function fecharModal() {
+        document.getElementById('modal').classList.remove('active');
+    }
+</script>
+
+</body>
+</html>
