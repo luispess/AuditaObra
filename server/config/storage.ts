@@ -11,12 +11,27 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 
-export const LOCAL_R2_MIRROR_DIR = path.resolve(process.cwd(), 'data', 'r2-local-mirror');
-export const LEGACY_UPLOADS_DIR = path.resolve(process.cwd(), 'data', 'uploads');
-
-if (!fs.existsSync(LOCAL_R2_MIRROR_DIR)) {
-  fs.mkdirSync(LOCAL_R2_MIRROR_DIR, { recursive: true });
+function resolveStorageDirectories(): { mirrorDir: string; uploadsDir: string } {
+  const localMirror = path.resolve(process.cwd(), 'data', 'r2-local-mirror');
+  const localUploads = path.resolve(process.cwd(), 'data', 'uploads');
+  try {
+    if (!fs.existsSync(localMirror)) {
+      fs.mkdirSync(localMirror, { recursive: true });
+    }
+    fs.accessSync(localMirror, fs.constants.W_OK);
+    return { mirrorDir: localMirror, uploadsDir: localUploads };
+  } catch {
+    const tmpMirror = path.resolve('/tmp', 'r2-local-mirror');
+    const tmpUploads = path.resolve('/tmp', 'uploads');
+    if (!fs.existsSync(tmpMirror)) {
+      fs.mkdirSync(tmpMirror, { recursive: true });
+    }
+    return { mirrorDir: tmpMirror, uploadsDir: tmpUploads };
+  }
 }
+
+const { mirrorDir: LOCAL_R2_MIRROR_DIR, uploadsDir: LEGACY_UPLOADS_DIR } = resolveStorageDirectories();
+export { LOCAL_R2_MIRROR_DIR, LEGACY_UPLOADS_DIR };
 
 let cachedR2Client: S3Client | null = null;
 let loggedStorageMode = false;

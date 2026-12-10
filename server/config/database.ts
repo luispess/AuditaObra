@@ -3,14 +3,48 @@ import fs from 'fs';
 import path from 'path';
 import { hashPassword } from '../services/authService.ts';
 
-const dataDir = '/data';
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
+function resolveDataDirectory(): string {
+  if (process.env.SQLITE_DB_DIR) {
+    const custom = path.resolve(process.env.SQLITE_DB_DIR);
+    if (!fs.existsSync(custom)) {
+      fs.mkdirSync(custom, { recursive: true });
+    }
+    return custom;
+  }
+
+  const workspaceDataDir = path.resolve(process.cwd(), 'data');
+  try {
+    if (!fs.existsSync(workspaceDataDir)) {
+      fs.mkdirSync(workspaceDataDir, { recursive: true });
+    }
+    fs.accessSync(workspaceDataDir, fs.constants.W_OK);
+    return workspaceDataDir;
+  } catch {
+    const tmpDataDir = path.resolve('/tmp', 'data');
+    if (!fs.existsSync(tmpDataDir)) {
+      fs.mkdirSync(tmpDataDir, { recursive: true });
+    }
+    const seedDbPath = path.resolve(process.cwd(), 'data', 'copiloto.db');
+    const targetDbPath = path.join(tmpDataDir, 'copiloto.db');
+    if (fs.existsSync(seedDbPath) && !fs.existsSync(targetDbPath)) {
+      try {
+        fs.copyFileSync(seedDbPath, targetDbPath);
+      } catch {
+        // ignore copy failure
+      }
+    }
+    return tmpDataDir;
+  }
 }
 
+const dataDir = resolveDataDirectory();
 const dbPath = path.join(dataDir, 'copiloto.db');
 const sqlite = new Database(dbPath);
-sqlite.pragma('journal_mode = WAL');
+try {
+  sqlite.pragma('journal_mode = WAL');
+} catch {
+  sqlite.pragma('journal_mode = DELETE');
+}
 
 export const db = sqlite;
 
