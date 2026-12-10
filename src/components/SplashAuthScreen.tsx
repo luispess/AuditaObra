@@ -3,6 +3,7 @@ import { AuthSessionResponse, OtpRequestResponse } from '../types/copiloto';
 import { apiRequest } from '../services/apiClient';
 import { getNicheById, NICHES_CATALOG, NicheId } from '../../shared/niches';
 import { resizeImageFileToDataUrl } from '../utils/imageResize';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SplashAuthScreenProps {
   playSplash?: boolean;
@@ -952,6 +953,8 @@ export const SplashAuthScreen: React.FC<SplashAuthScreenProps> = ({
                   </div>
                 </div>
               </div>
+
+              <PWAInstallButton variant="login-banner" />
             </div>
 
             <p className="lgpd-note">

@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 import { Router } from 'express';
 import multer from 'multer';
@@ -72,6 +73,51 @@ apiRouter.post('/auth/login', loginWithPassword);
 apiRouter.post('/auth/otp/request', requestOtp);
 apiRouter.post('/auth/otp/verify', verifyOtp);
 apiRouter.post('/auth/register', registerUser);
+
+// Public Android APK Distribution Routes (fixed verified build path)
+const COMPILED_APK_PATH = path.resolve(
+  process.cwd(),
+  'android',
+  'app',
+  'build',
+  'outputs',
+  'apk',
+  'debug',
+  'app-debug.apk'
+);
+
+apiRouter.get('/android/apk/info', (_req, res) => {
+  try {
+    if (!fs.existsSync(COMPILED_APK_PATH)) {
+      res.json({ available: false });
+      return;
+    }
+    const stat = fs.statSync(COMPILED_APK_PATH);
+    const mb = (stat.size / (1024 * 1024)).toFixed(2);
+    res.json({
+      available: true,
+      fileName: 'AuditaObra-Android.apk',
+      packageId: 'br.com.auditaobra.app',
+      versionName: '1.0',
+      sizeBytes: stat.size,
+      sizeLabel: `${mb} MB`,
+      downloadUrl: '/api/android/apk/download',
+    });
+  } catch {
+    res.json({ available: false });
+  }
+});
+
+apiRouter.get('/android/apk/download', (_req, res) => {
+  if (!fs.existsSync(COMPILED_APK_PATH)) {
+    res.status(404).json({ error: 'APK Android ainda não foi compilado neste servidor.' });
+    return;
+  }
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader('Content-Disposition', 'attachment; filename="AuditaObra-Android.apk"');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.sendFile(COMPILED_APK_PATH);
+});
 
 // Public Avatar Media Proxy (streams validated R2 avatar images for <img> elements)
 apiRouter.get('/media/avatars/:userId/:fileName', async (req, res) => {

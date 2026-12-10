@@ -1,13 +1,46 @@
 let inMemoryAuthToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const ENV_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const STORAGE_API_BASE_KEY = 'auditaobra_api_base';
+
+export function isNativeAndroidApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const proto = window.location.protocol;
+  const host = window.location.hostname;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  if (cap?.isNativePlatform?.()) return true;
+  return proto === 'capacitor:' || (proto === 'https:' && host === 'localhost');
+}
+
+export function getApiBaseUrl(): string {
+  if (typeof window !== 'undefined' && isNativeAndroidApp()) {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_API_BASE_KEY)?.trim().replace(/\/+$/, '');
+      if (saved) return saved;
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return ENV_API_BASE_URL;
+}
+
+export function setApiBaseUrl(nextUrl: string): void {
+  if (typeof window === 'undefined') return;
+  const cleaned = nextUrl.trim().replace(/\/+$/, '');
+  if (cleaned) {
+    window.localStorage.setItem(STORAGE_API_BASE_KEY, cleaned);
+  } else {
+    window.localStorage.removeItem(STORAGE_API_BASE_KEY);
+  }
+}
 
 export function resolveApiUrl(url: string): string {
-  if (/^https?:\/\//i.test(url) || !API_BASE_URL) {
+  const base = getApiBaseUrl();
+  if (/^https?:\/\//i.test(url) || !base) {
     return url;
   }
-  return `${API_BASE_URL}${url.startsWith('/') ? url : `/${url}`}`;
+  return `${base}${url.startsWith('/') ? url : `/${url}`}`;
 }
 
 export function setAuthToken(token: string | null): void {
