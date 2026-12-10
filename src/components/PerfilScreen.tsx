@@ -667,6 +667,37 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
       {/* Instalar como App Android / iOS */}
       <PWAInstallButton variant="card" />
 
+      {/* Download do ZIP do Projeto */}
+      <div className="fintech-card p-4 space-y-2.5 border-slate-200/80 bg-gradient-to-br from-white to-slate-50/60">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-slate-900 text-amber-400 flex items-center justify-center text-sm shrink-0">
+              <i className="fas fa-file-zipper" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-display font-bold text-xs text-slate-900">
+                Baixar Projeto Completo (ZIP)
+              </h3>
+              <p className="text-[10px] text-slate-500">
+                Front-end React, Back-end Node/Express e Projeto Android Capacitor
+              </p>
+            </div>
+          </div>
+          <span className="font-mono text-[9px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+            ZIP • ~3 MB
+          </span>
+        </div>
+
+        <a
+          href="/api/project/zip/download"
+          download="AuditaObra-projeto-completo.zip"
+          className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer no-underline shadow-sm transition"
+        >
+          <i className="fas fa-download text-amber-400" />
+          <span>Baixar ZIP do Projeto Completo</span>
+        </a>
+      </div>
+
       <button
         type="button"
         onClick={onLogout}

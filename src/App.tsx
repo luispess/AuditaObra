@@ -396,6 +396,15 @@ export default function App() {
           >
             <i className="fas fa-expand" /> Tela Cheia
           </button>
+          <a
+            href="/api/project/zip/download"
+            download="AuditaObra-projeto-completo.zip"
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 flex items-center gap-1.5 transition no-underline cursor-pointer"
+            title="Baixar código-fonte completo compactado em ZIP"
+          >
+            <i className="fas fa-file-zipper text-amber-400" />
+            <span>Baixar ZIP</span>
+          </a>
         </div>
       </div>
 

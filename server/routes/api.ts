@@ -119,6 +119,44 @@ apiRouter.get('/android/apk/download', (_req, res) => {
   res.sendFile(COMPILED_APK_PATH);
 });
 
+// Public Project Source Code ZIP Distribution Routes
+const PROJECT_ZIP_PATH = path.resolve(
+  process.cwd(),
+  'public',
+  'AuditaObra-projeto-completo.zip'
+);
+
+apiRouter.get('/project/zip/info', (_req, res) => {
+  try {
+    if (!fs.existsSync(PROJECT_ZIP_PATH)) {
+      res.json({ available: false });
+      return;
+    }
+    const stat = fs.statSync(PROJECT_ZIP_PATH);
+    const mb = (stat.size / (1024 * 1024)).toFixed(2);
+    res.json({
+      available: true,
+      fileName: 'AuditaObra-projeto-completo.zip',
+      sizeBytes: stat.size,
+      sizeLabel: `${mb} MB`,
+      downloadUrl: '/api/project/zip/download',
+    });
+  } catch {
+    res.json({ available: false });
+  }
+});
+
+apiRouter.get('/project/zip/download', (_req, res) => {
+  if (!fs.existsSync(PROJECT_ZIP_PATH)) {
+    res.status(404).json({ error: 'Arquivo ZIP do projeto ainda não foi gerado.' });
+    return;
+  }
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', 'attachment; filename="AuditaObra-projeto-completo.zip"');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.sendFile(PROJECT_ZIP_PATH);
+});
+
 // Public Avatar Media Proxy (streams validated R2 avatar images for <img> elements)
 apiRouter.get('/media/avatars/:userId/:fileName', async (req, res) => {
   const { userId, fileName } = req.params;
