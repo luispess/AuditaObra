@@ -15,12 +15,13 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: '/',
-          name: 'Copiloto de Obra & Imóvel',
-          short_name: 'CopilotoIA',
-          description: 'Copiloto financeiro e auditor forense IA para gestão de obras, recibos fiscais e PIX.',
-          theme_color: '#6C5CE7',
-          background_color: '#F8F9FA',
+          name: 'AuditaObra • Copiloto de Obra & Imóvel',
+          short_name: 'AuditaObra',
+          description: 'Auditoria forense com IA, perícia PIX e prestação de contas em tempo real.',
+          theme_color: '#059669',
+          background_color: '#0F172A',
           display: 'standalone',
+          orientation: 'portrait',
           start_url: '/',
           scope: '/',
           icons: [

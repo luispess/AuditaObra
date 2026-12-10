@@ -2,7 +2,13 @@ import { Request, Response } from 'express';
 import crypto from 'crypto';
 import { db } from '../config/database.ts';
 import {
+  headObjectInStorage,
+  readStoredBuffer,
+  saveExportArchive,
+} from '../config/storage.ts';
+import {
   AuditRuleSet,
+  computeFileSha256,
   ReceiptItemInput,
   runFullForensicAudit,
 } from '../services/forensicAuditService.ts';
@@ -76,7 +82,7 @@ export function getAuditAlerts(req: Request, res: Response): void {
   });
 }
 
-export function runAuditScan(req: Request, res: Response): void {
+export async function runAuditScan(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
 
   const rulesRow = db
@@ -96,12 +102,43 @@ export function runAuditScan(req: Request, res: Response): void {
     .all(userId) as Array<Record<string, unknown>>;
 
   let newAlertsCount = 0;
+  let r2VerifiedCount = 0;
+  let r2MismatchCount = 0;
   const now = new Date().toISOString();
 
   for (const r of receipts) {
     const items = db
       .prepare('SELECT description, simple_description, quantity, unit_price, total_price FROM receipt_items WHERE receipt_id = ?')
       .all(String(r.id)) as ReceiptItemInput[];
+
+    const docs = db
+      .prepare('SELECT id, file_name, storage_key FROM receipt_documents WHERE receipt_id = ?')
+      .all(String(r.id)) as Array<{ id: string; file_name: string; storage_key: string }>;
+
+    const tamperingFindings: string[] = [];
+    for (const d of docs) {
+      const [head, buf] = await Promise.all([
+        headObjectInStorage(d.storage_key),
+        readStoredBuffer(d.storage_key),
+      ]);
+
+      if (!head.exists || !buf) {
+        r2MismatchCount++;
+        tamperingFindings.push(`Documento "${d.file_name}" ausente ou ilegível no Cloudflare R2.`);
+      } else {
+        const expectedHash = String(r.file_hash || '');
+        const isRealSha = /^[a-f0-9]{64}$/i.test(expectedHash);
+        const actualSha = computeFileSha256(buf);
+        if (isRealSha && actualSha !== expectedHash) {
+          r2MismatchCount++;
+          tamperingFindings.push(
+            `Divergência SHA-256 no arquivo "${d.file_name}" armazenado no Cloudflare R2.`
+          );
+        } else {
+          r2VerifiedCount++;
+        }
+      }
+    }
 
     const audit = runFullForensicAudit({
       userId,
@@ -120,6 +157,8 @@ export function runAuditScan(req: Request, res: Response): void {
       semanticHash: String(r.semantic_hash),
       items,
       rules: rulesRow,
+      tamperingFindings,
+      aiSuspiciousTampering: tamperingFindings.length > 0,
     });
 
     for (const al of audit.alerts) {
@@ -153,15 +192,17 @@ export function runAuditScan(req: Request, res: Response): void {
 
   appendAuditTrailLog({
     userId,
-    title: 'Varredura Forense Completa executada',
-    detail: `${receipts.length} recibo(s) inspecionado(s) • ${newAlertsCount} novo(s) alerta(s) encontrado(s)`,
-    statusType: newAlertsCount > 0 ? 'warning' : 'success',
+    title: 'Varredura Forense + Checagem Cloudflare R2 executada',
+    detail: `${receipts.length} recibo(s) inspecionado(s) • ${r2VerifiedCount} arquivo(s) íntegro(s) no R2 • ${r2MismatchCount} divergência(s) • ${newAlertsCount} novo(s) alerta(s)`,
+    statusType: newAlertsCount > 0 || r2MismatchCount > 0 ? 'warning' : 'success',
     actor: 'Auditor Forense IA',
   });
 
   res.json({
     scannedCount: receipts.length,
     newAlertsCount,
+    r2VerifiedCount,
+    r2MismatchCount,
     scannedAt: now,
   });
 }
@@ -286,7 +327,7 @@ export function updateAuditRules(req: Request, res: Response): void {
   res.json({ rules: next });
 }
 
-export function exportForensicLog(req: Request, res: Response): void {
+export async function exportForensicLog(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
   const logs = db
     .prepare('SELECT time_label, title, detail, status_type, actor, created_at FROM audit_trail_logs WHERE user_id = ? ORDER BY created_at DESC')
@@ -306,7 +347,14 @@ export function exportForensicLog(req: Request, res: Response): void {
     )
     .join('\n');
 
+  const csvBuffer = Buffer.from('\uFEFF' + header + rows, 'utf-8');
+  try {
+    await saveExportArchive(userId, 'log_forense_auditoria.csv', csvBuffer, 'text/csv; charset=utf-8');
+  } catch {
+    // Continue response even if bucket archival fails transiently
+  }
+
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="log_forense_auditoria.csv"');
-  res.send('\uFEFF' + header + rows);
+  res.send(csvBuffer);
 }

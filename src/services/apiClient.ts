@@ -1,6 +1,15 @@
 let inMemoryAuthToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+export function resolveApiUrl(url: string): string {
+  if (/^https?:\/\//i.test(url) || !API_BASE_URL) {
+    return url;
+  }
+  return `${API_BASE_URL}${url.startsWith('/') ? url : `/${url}`}`;
+}
+
 export function setAuthToken(token: string | null): void {
   inMemoryAuthToken = token;
 }
@@ -39,7 +48,7 @@ export async function apiRequest<T>(url: string, options?: RequestInit): Promise
     headers['Content-Type'] = 'application/json';
   }
 
-  const res = await fetch(url, {
+  const res = await fetch(resolveApiUrl(url), {
     ...options,
     headers,
   });
@@ -80,7 +89,7 @@ export async function apiRequest<T>(url: string, options?: RequestInit): Promise
 
 export async function downloadBlob(url: string, fallbackFilename: string, options?: RequestInit): Promise<void> {
   const headers = buildAuthHeaders(options?.headers);
-  const res = await fetch(url, {
+  const res = await fetch(resolveApiUrl(url), {
     ...options,
     headers,
   });
@@ -119,3 +128,57 @@ export async function downloadBlob(url: string, fallbackFilename: string, option
   a.remove();
   URL.revokeObjectURL(objectUrl);
 }
+
+export async function fetchAuthenticatedBlobUrl(
+  url: string
+): Promise<{ objectUrl: string; contentType: string; sizeBytes: number }> {
+  const headers = buildAuthHeaders();
+  const res = await fetch(resolveApiUrl(url), { headers });
+
+  if (res.status === 401 && unauthorizedHandler) {
+    unauthorizedHandler();
+  }
+
+  if (!res.ok) {
+    let message = `Erro ao buscar arquivo no R2 (${res.status})`;
+    try {
+      const rawText = await res.text();
+      if (rawText) {
+        const parsed = JSON.parse(rawText) as { error?: string };
+        if (parsed.error) message = parsed.error;
+      }
+    } catch {
+      // ignore
+    }
+    throw new Error(message);
+  }
+
+  const blob = await res.blob();
+  const contentType = res.headers.get('content-type') || blob.type || 'application/octet-stream';
+  return {
+    objectUrl: URL.createObjectURL(blob),
+    contentType,
+    sizeBytes: blob.size,
+  };
+}
+
+export async function fetchAuthenticatedText(url: string): Promise<string> {
+  const headers = buildAuthHeaders();
+  const res = await fetch(resolveApiUrl(url), { headers });
+  if (res.status === 401 && unauthorizedHandler) {
+    unauthorizedHandler();
+  }
+  if (!res.ok) {
+    throw new Error(`Falha ao carregar conteúdo (${res.status})`);
+  }
+  return res.text();
+}
+
+export async function apiUpload<T>(url: string, formData: FormData): Promise<T> {
+  return apiRequest<T>(url, {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export const downloadAuthenticatedFile = downloadBlob;

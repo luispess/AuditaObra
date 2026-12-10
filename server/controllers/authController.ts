@@ -1,11 +1,22 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
 import { db } from '../config/database.ts';
-import { issueSessionToken, revokeSessionToken } from '../services/authService.ts';
+import { deleteObjectFromStorage, saveAvatarDataUrl, toBrowserAvatarUrl } from '../config/storage.ts';
+import {
+  hashPassword,
+  issueSessionToken,
+  revokeSessionToken,
+  verifyPassword,
+} from '../services/authService.ts';
 import { appendAuditTrailLog } from '../services/gamificationService.ts';
+import { getNicheById, NICHES_CATALOG } from '../../shared/niches.ts';
 
 const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const OTP_MAX_ATTEMPTS = 5;
+const LOGIN_MAX_FAILURES = 6;
+const LOGIN_LOCK_MS = 5 * 60 * 1000;
+
+const failedLoginAttempts = new Map<string, { count: number; lockUntil: number }>();
 
 interface UserRow {
   id: string;
@@ -14,7 +25,15 @@ interface UserRow {
   role: string;
   phone: string;
   pix_key: string;
+  pix_type?: string;
+  professional_doc?: string;
+  report_signature?: string;
+  avatar_url?: string;
   org_name: string;
+  niche_id?: string;
+  document_number?: string;
+  birth_date?: string;
+  password_hash?: string | null;
 }
 
 interface OtpChallengeRow {
@@ -36,12 +55,67 @@ function sanitizeUserResponse(u: UserRow) {
     role: u.role,
     phone: u.phone,
     pix_key: u.pix_key,
+    pix_type: u.pix_type || 'CPF/CNPJ',
+    professional_doc: u.professional_doc || '',
+    report_signature: u.report_signature || '',
+    avatar_url: toBrowserAvatarUrl(u.avatar_url),
     org_name: u.org_name,
+    niche_id: u.niche_id || 'obras_imoveis',
+    document_number: u.document_number || '',
+    birth_date: u.birth_date || '',
+    has_password: Boolean(u.password_hash),
   };
 }
 
 function normalizePhoneDigits(phone: string): string {
-  return phone.replace(/\D/g, '');
+  const digits = phone.replace(/\D/g, '');
+  if ((digits.length === 12 || digits.length === 13) && digits.startsWith('55')) {
+    return digits.slice(2);
+  }
+  return digits;
+}
+
+function formatPhoneDisplay(digits: string): string {
+  return digits.length === 11
+    ? `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`
+    : `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+}
+
+function isValidCpf(digits: string): boolean {
+  if (digits.length !== 11 || /^(\d)\1{10}$/.test(digits)) return false;
+  let sum = 0;
+  for (let i = 0; i < 9; i++) sum += Number(digits[i]) * (10 - i);
+  let rem = (sum * 10) % 11;
+  if (rem === 10) rem = 0;
+  if (rem !== Number(digits[9])) return false;
+
+  sum = 0;
+  for (let i = 0; i < 10; i++) sum += Number(digits[i]) * (11 - i);
+  rem = (sum * 10) % 11;
+  if (rem === 10) rem = 0;
+  return rem === Number(digits[10]);
+}
+
+function isValidCnpj(digits: string): boolean {
+  if (digits.length !== 14 || /^(\d)\1{13}$/.test(digits)) return false;
+  const calc = (len: number) => {
+    const weights =
+      len === 12
+        ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+        : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    let s = 0;
+    for (let i = 0; i < len; i++) s += Number(digits[i]) * weights[i];
+    const r = s % 11;
+    return r < 2 ? 0 : 11 - r;
+  };
+  return calc(12) === Number(digits[12]) && calc(13) === Number(digits[13]);
+}
+
+function formatCpfOrCnpj(digits: string): string {
+  if (digits.length === 11) {
+    return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`;
+  }
+  return `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8, 12)}-${digits.slice(12)}`;
 }
 
 function hashOtpCode(challengeId: string, code: string): string {
@@ -49,23 +123,35 @@ function hashOtpCode(challengeId: string, code: string): string {
 }
 
 function createNewUserWorkspace(params: {
+  userId?: string;
   name: string;
-  channel: 'whatsapp' | 'email';
-  contactNormalized: string;
-  contactDisplay: string;
+  email: string;
+  phone: string;
+  orgName?: string;
+  nicheId?: string;
+  documentNumber?: string;
+  birthDate?: string;
+  officialDoc?: string;
+  avatarUrl?: string;
+  passwordHash?: string | null;
 }): UserRow {
-  const userId = crypto.randomUUID();
+  const userId = params.userId || crypto.randomUUID();
   const now = new Date().toISOString();
-  const cleanName = params.name.trim() || (params.channel === 'whatsapp' ? 'Gestor(a) de Obra' : params.contactDisplay.split('@')[0]);
-  const cleanEmail =
-    params.channel === 'email'
-      ? params.contactNormalized
-      : `${params.contactNormalized}@whatsapp.auditaobra.app`;
-  const cleanPhone = params.channel === 'whatsapp' ? params.contactDisplay : '(11) 99999-0000';
-  const referralCode = `${cleanName.split(' ')[0].toUpperCase().replace(/[^A-Z0-9]/g, '') || 'OBRA'}-AUDITIA`;
+  const niche = getNicheById(params.nicheId);
+  const cleanName = params.name.trim() || 'Gestor(a)';
+  const cleanOrg = params.orgName?.trim() || `${cleanName.split(' ')[0]} Gestão`;
+  const cleanEmail = params.email.trim().toLowerCase();
+  const cleanPhone = params.phone.trim();
+  const cleanDocNum = params.documentNumber?.trim() || '';
+  const cleanBirthDate = params.birthDate?.trim() || '';
+  const cleanOfficialDoc = params.officialDoc?.trim() || '';
+  const cleanAvatar = params.avatarUrl?.trim() || '';
+  const cleanPasswordHash = params.passwordHash || null;
+  const referralCode = `${cleanName.split(' ')[0].toUpperCase().replace(/[^A-Z0-9]/g, '') || 'AUDITA'}-VIP`;
+  const reportSig = `Atenciosamente, ${cleanName} • ${cleanOrg}`;
 
   const badges = [
-    { id: 'b1', title: 'Primeiro Acesso', desc: 'Conta vinculada via OTP', icon: 'fa-trophy', color: 'gold', unlocked: true, statusLabel: 'Concluído ✓' },
+    { id: 'b1', title: 'Primeiro Acesso', desc: 'Conta cadastrada e verificada', icon: 'fa-trophy', color: 'gold', unlocked: true, statusLabel: 'Concluído ✓' },
     { id: 'b2', title: 'Olho Clínico', desc: 'Pegou 1º PIX Agendado', icon: 'fa-lock', color: 'gray', unlocked: false, statusLabel: 'Bloqueado' },
     { id: 'b3', title: 'Sempre em Dia', desc: '4 semanas sem atrasos', icon: 'fa-lock', color: 'gray', unlocked: false, statusLabel: 'Bloqueado' },
     { id: 'b4', title: 'Mestre do Zap', desc: '50 relatórios via WhatsApp', icon: 'fa-lock', color: 'gray', unlocked: false, statusLabel: 'Bloqueado' },
@@ -89,17 +175,45 @@ function createNewUserWorkspace(params: {
     db.prepare(`
       INSERT INTO organizations_users (
         id, name, email, role, phone, pix_key, org_name,
+        professional_doc, pix_type, report_signature, avatar_url,
+        niche_id, document_number, birth_date, password_hash,
         xp_total, level, level_xp, next_level_xp, streak_days,
         saved_month, saved_total, hours_saved, notes_organized, referral_code, created_at
-      ) VALUES (?, ?, ?, 'Gestor(a) de Obras', ?, ?, 'AuditaObra Gestão', 100, 1, 100, 500, 1, 0, 0, 0, 0, ?, ?)
-    `).run(userId, cleanName, cleanEmail, cleanPhone, cleanEmail, referralCode, now);
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 150, 1, 150, 500, 1, 0, 0, 0, 0, ?, ?)
+    `).run(
+      userId,
+      cleanName,
+      cleanEmail,
+      niche.defaultRole,
+      cleanPhone,
+      cleanDocNum || cleanEmail,
+      cleanOrg,
+      cleanOfficialDoc,
+      cleanDocNum ? 'CPF/CNPJ' : 'E-mail',
+      reportSig,
+      cleanAvatar,
+      niche.id,
+      cleanDocNum,
+      cleanBirthDate,
+      cleanPasswordHash,
+      referralCode,
+      now
+    );
 
     db.prepare(`
       INSERT INTO org_rules_and_badges (
         id, user_id, block_scheduled_pix, check_cnpj_cnae, alert_overprice_above_10,
-        overprice_threshold_pct, detect_personal_items, badges_json, challenges_json, rewards_json, updated_at
-      ) VALUES (?, ?, 1, 1, 1, 10, 1, ?, ?, ?, ?)
-    `).run(crypto.randomUUID(), userId, JSON.stringify(badges), JSON.stringify(challenges), JSON.stringify(rewards), now);
+        overprice_threshold_pct, detect_personal_items, detect_duplicate_notes,
+        badges_json, challenges_json, rewards_json, updated_at
+      ) VALUES (?, ?, 1, 1, 1, 10, 1, 1, ?, ?, ?, ?)
+    `).run(
+      crypto.randomUUID(),
+      userId,
+      JSON.stringify(badges),
+      JSON.stringify(challenges),
+      JSON.stringify(rewards),
+      now
+    );
 
     const projId = crypto.randomUUID();
     const recId = crypto.randomUUID();
@@ -108,32 +222,43 @@ function createNewUserWorkspace(params: {
       INSERT INTO projects (
         id, user_id, name, client_name, category, budget_total, audited_total,
         audit_pct, pending_count, status, team_count, updated_label, created_at
-      ) VALUES (?, ?, 'Obra Modelo 01', 'Cliente Exemplo', 'Hidráulica & Elétrica', 15000, 1240, 0, 1, 'ATIVO', 1, 'agora', ?)
-    `).run(projId, userId, now);
+      ) VALUES (?, ?, ?, ?, ?, ?, 1240, 1, 1, 'ATIVO', 1, 'agora', ?)
+    `).run(
+      projId,
+      userId,
+      niche.sampleProjectName,
+      niche.sampleClientName,
+      niche.sampleProjectCategory || niche.title,
+      niche.sampleBudget,
+      now
+    );
 
     db.prepare(`
       INSERT INTO receipts (
         id, short_code, user_id, project_id, issuer_name, issuer_cnpj, cnpj_status, cnae_valid,
         receipt_datetime, payment_method, is_scheduled, scheduled_date, category,
         total_amount, discount_amount, status, doc_summary, file_hash, semantic_hash, created_at
-      ) VALUES (?, '#1001', ?, ?, 'Depósito Central de Materiais Ltda', '12.345.678/0001-90', 'Ativo ✓', 1,
-        '09/12/2026 às 10:00', 'PIX (Chave CNPJ)', 1, '12/12/2026', 'Hidráulica & Elétrica 🛠️',
-        1240.00, 0, 'PENDENTE', 'Comprovante Inicial de Exemplo', ?, ?, ?)
-    `).run(recId, userId, projId, `seed-${userId}-hash`, `seed-${userId}-sem`, now);
+      ) VALUES (?, '#1001', ?, ?, ?, '12.345.678/0001-90', 'Ativo ✓', 1,
+        '10/12/2026 às 10:00', 'PIX (Chave CNPJ)', 1, '15/12/2026', ?,
+        1240.00, 0, 'PENDENTE', ?, ?, ?, ?)
+    `).run(
+      recId,
+      userId,
+      projId,
+      niche.sampleSupplier,
+      niche.sampleCategory,
+      `Comprovante Inicial • ${niche.title}`,
+      `seed-${userId}-hash`,
+      `seed-${userId}-sem`,
+      now
+    );
 
     db.prepare(`
       INSERT INTO receipt_items (
         id, receipt_id, description, simple_description, quantity, unit_price, total_price,
         has_overprice, overprice_pct, benchmark_price
-      ) VALUES (?, ?, '02 un - Cabo Flexível 4mm', '2 rolos de fio elétrico 4mm', 2, 270, 540, 1, 12.5, 480)
-    `).run(crypto.randomUUID(), recId);
-
-    db.prepare(`
-      INSERT INTO receipt_items (
-        id, receipt_id, description, simple_description, quantity, unit_price, total_price,
-        has_overprice, overprice_pct, benchmark_price
-      ) VALUES (?, ?, '10 un - Tubo PVC Tigre 50mm', '10 tubos hidráulicos Tigre 50mm', 10, 70, 700, 0, 0, 700)
-    `).run(crypto.randomUUID(), recId);
+      ) VALUES (?, ?, ?, ?, 1, 1240, 1240, 0, 0, 1240)
+    `).run(crypto.randomUUID(), recId, niche.sampleItemDesc, niche.sampleItemSimple);
 
     db.prepare(`
       INSERT INTO audit_alerts (
@@ -141,26 +266,356 @@ function createNewUserWorkspace(params: {
         forensic_message, amount_at_risk, deviation_pct, status, created_at
       ) VALUES (?, ?, ?, ?, 'PIX_AGENDADO', 'danger',
         'PIX Agendado (Não Liquidado) • R$ 1.240,00',
-        'Depósito Central • Obra Modelo 01 • Agendado p/ 12/12',
-        'Alerta Forense: Comprovante de agendamento, não liquidado.', 1240.00, 0, 'ABERTO', ?)
-    `).run(crypto.randomUUID(), userId, recId, projId, now);
+        ?,
+        'Alerta Forense: Comprovante de agendamento futuro detectado pelo motor antifraude.',
+        1240.00, 0, 'ABERTO', ?)
+    `).run(
+      crypto.randomUUID(),
+      userId,
+      recId,
+      projId,
+      `${niche.sampleSupplier} • ${niche.sampleProjectName} • Agendado`,
+      now
+    );
   });
 
   tx();
-  return db.prepare('SELECT id, name, email, role, phone, pix_key, org_name FROM organizations_users WHERE id = ?').get(userId) as UserRow;
+
+  return db
+    .prepare(
+      `SELECT id, name, email, role, phone, pix_key, pix_type,
+              professional_doc, report_signature, avatar_url, org_name,
+              niche_id, document_number, birth_date, password_hash
+       FROM organizations_users WHERE id = ?`
+    )
+    .get(userId) as UserRow;
+}
+
+const USER_SELECT_COLS = `id, name, email, role, phone, pix_key, pix_type,
+  professional_doc, report_signature, avatar_url, org_name,
+  niche_id, document_number, birth_date, password_hash`;
+
+function findUserByIdentifier(rawIdentifier: string): { user?: UserRow; type: 'email' | 'phone' | 'document' | 'unknown' } {
+  const trimmed = rawIdentifier.trim();
+  if (!trimmed) return { type: 'unknown' };
+
+  if (trimmed.includes('@')) {
+    const cleanEmail = trimmed.toLowerCase();
+    const user = db
+      .prepare(`SELECT ${USER_SELECT_COLS} FROM organizations_users WHERE LOWER(email) = ?`)
+      .get(cleanEmail) as UserRow | undefined;
+    return { user, type: 'email' };
+  }
+
+  const allDigits = trimmed.replace(/\D/g, '');
+  if (!allDigits) return { type: 'unknown' };
+
+  const allUsers = db.prepare(`SELECT ${USER_SELECT_COLS} FROM organizations_users`).all() as UserRow[];
+
+  // Match CPF (11 digits) or CNPJ (14 digits) first against document_number
+  if (allDigits.length === 11 || allDigits.length === 14) {
+    const docMatch = allUsers.find(
+      (u) => (u.document_number || '').replace(/\D/g, '') === allDigits
+    );
+    if (docMatch) {
+      return { user: docMatch, type: 'document' };
+    }
+  }
+
+  // Match WhatsApp phone (10 or 11 digits, stripping optional 55 country code)
+  const phoneDigits = normalizePhoneDigits(trimmed);
+  if (phoneDigits.length >= 10 && phoneDigits.length <= 11) {
+    const phoneMatch = allUsers.find((u) => normalizePhoneDigits(u.phone) === phoneDigits);
+    if (phoneMatch) {
+      return { user: phoneMatch, type: 'phone' };
+    }
+    return { type: 'phone' };
+  }
+
+  return { type: allDigits.length === 14 ? 'document' : 'unknown' };
+}
+
+export async function registerUser(req: Request, res: Response): Promise<void> {
+  const {
+    nicheId,
+    name,
+    orgName,
+    documentNumber,
+    birthDate,
+    officialDoc,
+    avatarUrl,
+    phone,
+    email,
+    password,
+    confirmPassword,
+  } = (req.body || {}) as {
+    nicheId?: string;
+    name?: string;
+    orgName?: string;
+    documentNumber?: string;
+    birthDate?: string;
+    officialDoc?: string;
+    avatarUrl?: string;
+    phone?: string;
+    email?: string;
+    password?: string;
+    confirmPassword?: string;
+  };
+
+  if (!nicheId || !NICHES_CATALOG.some((n) => n.id === nicheId)) {
+    res.status(400).json({ error: 'Selecione exatamente um segmento de trabalho (nicho).' });
+    return;
+  }
+
+  const niche = getNicheById(nicheId);
+
+  if (!name?.trim() || name.trim().length < 3) {
+    res.status(400).json({ error: 'Informe seu nome completo.' });
+    return;
+  }
+
+  if (!orgName?.trim() || orgName.trim().length < 2) {
+    res.status(400).json({ error: 'Informe o nome da sua empresa ou escritório.' });
+    return;
+  }
+
+  const docDigits = (documentNumber || '').replace(/\D/g, '');
+  if (docDigits.length === 11) {
+    if (!isValidCpf(docDigits)) {
+      res.status(400).json({ error: 'CPF inválido. Verifique os 11 dígitos informados.' });
+      return;
+    }
+  } else if (docDigits.length === 14) {
+    if (!isValidCnpj(docDigits)) {
+      res.status(400).json({ error: 'CNPJ inválido. Verifique os 14 dígitos informados.' });
+      return;
+    }
+  } else {
+    res.status(400).json({ error: 'Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.' });
+    return;
+  }
+
+  if (!birthDate || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+    res.status(400).json({ error: 'Informe uma data de nascimento válida.' });
+    return;
+  }
+  const birthMs = new Date(`${birthDate}T00:00:00Z`).getTime();
+  const ageYears = (Date.now() - birthMs) / (365.25 * 24 * 60 * 60 * 1000);
+  if (Number.isNaN(birthMs) || ageYears < 14 || ageYears > 120) {
+    res.status(400).json({ error: 'Data de nascimento inválida (idade mínima 14 anos).' });
+    return;
+  }
+
+  if (niche.requiresOfficialDoc && (!officialDoc || officialDoc.trim().length < 3)) {
+    res.status(400).json({
+      error: `Para o segmento "${niche.title}", informe seu documento oficial (${niche.officialDocLabel}).`,
+    });
+    return;
+  }
+
+  const cleanAvatar = (avatarUrl || '').trim();
+  if (!cleanAvatar) {
+    res.status(400).json({ error: 'Envie uma foto sua ou da sua empresa para concluir o cadastro.' });
+    return;
+  }
+  if (
+    !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(cleanAvatar) ||
+    cleanAvatar.length > 2_800_000
+  ) {
+    res.status(400).json({
+      error: 'Formato ou tamanho de foto inválido (envie PNG, JPG ou WEBP até 2 MB).',
+    });
+    return;
+  }
+
+  const phoneDigits = normalizePhoneDigits(phone || '');
+  if (phoneDigits.length < 10 || phoneDigits.length > 11) {
+    res.status(400).json({ error: 'Informe um número de WhatsApp válido com DDD.' });
+    return;
+  }
+
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    res.status(400).json({ error: 'Informe um endereço de e-mail válido.' });
+    return;
+  }
+
+  const rawPass = typeof password === 'string' ? password : '';
+  const rawConfirm = typeof confirmPassword === 'string' ? confirmPassword : '';
+  if (rawPass.length < 6 || rawPass.length > 128) {
+    res.status(400).json({ error: 'Crie uma senha com pelo menos 6 caracteres.' });
+    return;
+  }
+  if (rawPass !== rawConfirm) {
+    res.status(400).json({ error: 'As senhas digitadas não conferem.' });
+    return;
+  }
+
+  const existingByEmail = db
+    .prepare('SELECT id FROM organizations_users WHERE LOWER(email) = ?')
+    .get(cleanEmail) as { id: string } | undefined;
+  const allExisting = db
+    .prepare('SELECT id, phone, document_number FROM organizations_users')
+    .all() as Array<{ id: string; phone: string; document_number: string | null }>;
+  const existingByPhone = allExisting.find((u) => normalizePhoneDigits(u.phone) === phoneDigits);
+  const existingByDoc = allExisting.find(
+    (u) => (u.document_number || '').replace(/\D/g, '') === docDigits
+  );
+
+  if (existingByEmail || existingByPhone || existingByDoc) {
+    res.status(409).json({
+      error:
+        'Já existe uma conta cadastrada com este E-mail, WhatsApp ou CPF/CNPJ. Volte para o Login para entrar.',
+    });
+    return;
+  }
+
+  const formattedDoc = formatCpfOrCnpj(docDigits);
+  const formattedPhone = formatPhoneDisplay(phoneDigits);
+  const passwordHash = hashPassword(rawPass);
+  const newUserId = crypto.randomUUID();
+
+  let storedAvatar: { avatarUrl: string; storageKey: string };
+  try {
+    storedAvatar = await saveAvatarDataUrl(newUserId, cleanAvatar);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Não foi possível salvar a foto de perfil.',
+    });
+    return;
+  }
+
+  let createdUser: UserRow;
+  try {
+    createdUser = createNewUserWorkspace({
+      userId: newUserId,
+      name,
+      email: cleanEmail,
+      phone: formattedPhone,
+      orgName,
+      nicheId: niche.id,
+      documentNumber: formattedDoc,
+      birthDate,
+      officialDoc: officialDoc?.trim() || '',
+      avatarUrl: storedAvatar.avatarUrl,
+      passwordHash,
+    });
+  } catch (err) {
+    await deleteObjectFromStorage(storedAvatar.storageKey);
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Erro ao criar conta no banco de dados.',
+    });
+    return;
+  }
+
+  const token = issueSessionToken(createdUser.id);
+  appendAuditTrailLog({
+    userId: createdUser.id,
+    title: `Cadastro concluído no segmento ${niche.title}`,
+    detail: `${createdUser.name} • ${createdUser.org_name} (${formattedDoc})`,
+    statusType: 'success',
+    actor: createdUser.name,
+  });
+
+  res.status(201).json({
+    token,
+    user: sanitizeUserResponse(createdUser),
+    contactDisplay: formattedPhone,
+    channel: 'whatsapp',
+    isNewUser: true,
+  });
+}
+
+export function loginWithPassword(req: Request, res: Response): void {
+  const { identifier, password } = (req.body || {}) as {
+    identifier?: string;
+    password?: string;
+  };
+
+  const cleanIdentifier = (identifier || '').trim();
+  const rawPass = typeof password === 'string' ? password : '';
+
+  if (!cleanIdentifier || !rawPass) {
+    res.status(400).json({ error: 'Informe seu E-mail, WhatsApp ou CPF/CNPJ e sua senha.' });
+    return;
+  }
+
+  const lockKey = cleanIdentifier.toLowerCase();
+  const lockEntry = failedLoginAttempts.get(lockKey);
+  if (lockEntry && lockEntry.lockUntil > Date.now()) {
+    const secs = Math.ceil((lockEntry.lockUntil - Date.now()) / 1000);
+    res.status(429).json({
+      error: `Muitas tentativas inválidas. Aguarde ${secs}s ou entre usando o Código Rápido (OTP).`,
+    });
+    return;
+  }
+
+  const resolved = findUserByIdentifier(cleanIdentifier);
+  const user = resolved.user;
+
+  if (!user) {
+    const nextCount = (lockEntry?.count || 0) + 1;
+    failedLoginAttempts.set(lockKey, {
+      count: nextCount,
+      lockUntil: nextCount >= LOGIN_MAX_FAILURES ? Date.now() + LOGIN_LOCK_MS : 0,
+    });
+    res.status(401).json({
+      error: 'Credenciais inválidas. Confira o E-mail, WhatsApp ou CPF/CNPJ e a senha informada.',
+    });
+    return;
+  }
+
+  if (!user.password_hash) {
+    res.status(401).json({
+      error:
+        'Esta conta ainda não tem senha configurada. Entre com Código Rápido (OTP) e cadastre uma senha no Perfil.',
+    });
+    return;
+  }
+
+  if (!verifyPassword(rawPass, user.password_hash)) {
+    const nextCount = (lockEntry?.count || 0) + 1;
+    failedLoginAttempts.set(lockKey, {
+      count: nextCount,
+      lockUntil: nextCount >= LOGIN_MAX_FAILURES ? Date.now() + LOGIN_LOCK_MS : 0,
+    });
+    res.status(401).json({
+      error: 'Credenciais inválidas. Confira o E-mail, WhatsApp ou CPF/CNPJ e a senha informada.',
+    });
+    return;
+  }
+
+  failedLoginAttempts.delete(lockKey);
+  const token = issueSessionToken(user.id);
+
+  appendAuditTrailLog({
+    userId: user.id,
+    title: 'Login validado com senha',
+    detail: `Identificador: ${resolved.type.toUpperCase()} (${cleanIdentifier})`,
+    statusType: 'success',
+    actor: user.name,
+  });
+
+  res.json({
+    token,
+    user: sanitizeUserResponse(user),
+    contactDisplay: cleanIdentifier,
+    isNewUser: false,
+  });
 }
 
 export function requestOtp(req: Request, res: Response): void {
   const { channel, contact } = req.body as {
-    channel?: 'whatsapp' | 'email';
+    channel?: 'whatsapp' | 'email' | 'document';
     contact?: string;
   };
 
-  if (channel !== 'whatsapp' && channel !== 'email') {
-    res.status(400).json({ error: 'Canal de envio inválido. Escolha WhatsApp ou E-mail.' });
+  if (channel !== 'whatsapp' && channel !== 'email' && channel !== 'document') {
+    res.status(400).json({ error: 'Canal de envio inválido. Escolha WhatsApp, E-mail ou CPF/CNPJ.' });
     return;
   }
 
+  let effectiveChannel: 'whatsapp' | 'email' = channel === 'email' ? 'email' : 'whatsapp';
   let contactNormalized = '';
   let contactDisplay = '';
 
@@ -171,11 +626,8 @@ export function requestOtp(req: Request, res: Response): void {
       return;
     }
     contactNormalized = digits;
-    contactDisplay =
-      digits.length === 11
-        ? `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`
-        : `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
-  } else {
+    contactDisplay = formatPhoneDisplay(digits);
+  } else if (channel === 'email') {
     const cleanEmail = (contact || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       res.status(400).json({ error: 'Digite um endereço de e-mail válido.' });
@@ -183,6 +635,30 @@ export function requestOtp(req: Request, res: Response): void {
     }
     contactNormalized = cleanEmail;
     contactDisplay = cleanEmail;
+  } else {
+    const docDigits = (contact || '').replace(/\D/g, '');
+    if (docDigits.length !== 11 && docDigits.length !== 14) {
+      res.status(400).json({ error: 'Digite um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.' });
+      return;
+    }
+    const allUsers = db.prepare(`SELECT ${USER_SELECT_COLS} FROM organizations_users`).all() as UserRow[];
+    const matched = allUsers.find((u) => (u.document_number || '').replace(/\D/g, '') === docDigits);
+    if (!matched) {
+      res.status(404).json({
+        error: 'Nenhuma conta encontrada com este CPF/CNPJ. Crie uma conta na tela de Cadastro.',
+      });
+      return;
+    }
+    const phoneDigits = normalizePhoneDigits(matched.phone || '');
+    if (phoneDigits.length >= 10 && phoneDigits.length <= 11) {
+      effectiveChannel = 'whatsapp';
+      contactNormalized = phoneDigits;
+      contactDisplay = formatPhoneDisplay(phoneDigits);
+    } else {
+      effectiveChannel = 'email';
+      contactNormalized = matched.email.trim().toLowerCase();
+      contactDisplay = contactNormalized;
+    }
   }
 
   const challengeId = crypto.randomUUID();
@@ -191,22 +667,21 @@ export function requestOtp(req: Request, res: Response): void {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + OTP_TTL_MS).toISOString();
 
-  // Invalidate any older unconsumed challenges for this contact
   db.prepare(
     'UPDATE otp_challenges SET consumed_at = ? WHERE channel = ? AND contact_normalized = ? AND consumed_at IS NULL'
-  ).run(now.toISOString(), channel, contactNormalized);
+  ).run(now.toISOString(), effectiveChannel, contactNormalized);
 
   db.prepare(`
     INSERT INTO otp_challenges (
       id, channel, contact_normalized, contact_display, code_hash, attempts, expires_at, created_at
     ) VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-  `).run(challengeId, channel, contactNormalized, contactDisplay, codeHash, expiresAt, now.toISOString());
+  `).run(challengeId, effectiveChannel, contactNormalized, contactDisplay, codeHash, expiresAt, now.toISOString());
 
   const hasExternalGateway = Boolean(process.env.WHATSAPP_API_TOKEN || process.env.SMTP_HOST);
 
   res.json({
     challengeId,
-    channel,
+    channel: effectiveChannel,
     contactDisplay,
     expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
     previewOtpCode: hasExternalGateway ? undefined : otpCode,
@@ -277,14 +752,16 @@ export function verifyOtp(req: Request, res: Response): void {
     return;
   }
 
+  const selectCols = USER_SELECT_COLS;
+
   let user: UserRow | undefined;
   if (challenge.channel === 'email') {
     user = db
-      .prepare('SELECT id, name, email, role, phone, pix_key, org_name FROM organizations_users WHERE LOWER(email) = ?')
+      .prepare(`SELECT ${selectCols} FROM organizations_users WHERE LOWER(email) = ?`)
       .get(challenge.contact_normalized) as UserRow | undefined;
   } else {
     const allUsers = db
-      .prepare('SELECT id, name, email, role, phone, pix_key, org_name FROM organizations_users')
+      .prepare(`SELECT ${selectCols} FROM organizations_users`)
       .all() as UserRow[];
     user = allUsers.find((u) => normalizePhoneDigits(u.phone) === challenge.contact_normalized);
   }
@@ -292,11 +769,16 @@ export function verifyOtp(req: Request, res: Response): void {
   let isNewUser = false;
   if (!user) {
     isNewUser = true;
+    const cleanEmail =
+      challenge.channel === 'email'
+        ? challenge.contact_normalized
+        : `${challenge.contact_normalized}@whatsapp.auditaobra.app`;
+    const cleanPhone =
+      challenge.channel === 'whatsapp' ? challenge.contact_display : '(11) 99999-0000';
     user = createNewUserWorkspace({
-      name: name || '',
-      channel: challenge.channel,
-      contactNormalized: challenge.contact_normalized,
-      contactDisplay: challenge.contact_display,
+      name: name?.trim() || (challenge.channel === 'whatsapp' ? 'Gestor(a) AuditaObra' : challenge.contact_display.split('@')[0]),
+      email: cleanEmail,
+      phone: cleanPhone,
     });
   } else if (name?.trim() && user.id !== '550e8400-e29b-41d4-a716-446655440000') {
     db.prepare('UPDATE organizations_users SET name = ? WHERE id = ?').run(name.trim(), user.id);

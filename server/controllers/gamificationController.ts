@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
 import { db } from '../config/database.ts';
+import { readStoredBuffer, saveDigitalSealToR2 } from '../config/storage.ts';
 import { appendAuditTrailLog, awardUserXpAndChallenge } from '../services/gamificationService.ts';
 
 export function getGamificationProfile(req: Request, res: Response): void {
@@ -111,7 +112,8 @@ export function createReferral(req: Request, res: Response): void {
   });
 }
 
-export function downloadDigitalSeal(req: Request, res: Response): void {
+export async function downloadDigitalSeal(req: Request, res: Response): Promise<void> {
+  const userId = req.currentUser!.id;
   const safeUserName = req.currentUser!.name
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -132,7 +134,17 @@ export function downloadDigitalSeal(req: Request, res: Response): void {
   <text x="122" y="100" font-family="Arial, sans-serif" font-size="11" fill="#636E72">Copiloto de Obra &amp; Imóvel • Selo Oficial</text>
 </svg>`;
 
+  let payload: Buffer = Buffer.from(svg, 'utf-8');
+  try {
+    const sealKey = await saveDigitalSealToR2(userId, svg);
+    const fromR2 = await readStoredBuffer(sealKey);
+    if (fromR2) payload = fromR2;
+  } catch {
+    // Serve generated SVG even if bucket write fails transiently
+  }
+
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="selo_operacao_auditada_ia.svg"');
-  res.send(svg);
+  res.send(payload);
 }

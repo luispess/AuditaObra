@@ -2,94 +2,138 @@ import React, { useRef, useState } from 'react';
 import {
   AuditAlertRow,
   AuditAlertsResponse,
-  AuditRules,
   ProjectItem,
+  ReceiptUploadResponse,
 } from '../types/copiloto';
-import { apiRequest, downloadBlob } from '../services/apiClient';
+import { apiRequest, apiUpload, downloadAuthenticatedFile } from '../services/apiClient';
 
 interface AuditarScreenProps {
   data: AuditAlertsResponse | null;
   projects: ProjectItem[];
+  activeProjectId: string;
   loading: boolean;
   activeFilter: string;
   onChangeFilter: (filter: string) => void;
   onRefresh: () => Promise<void>;
-  onGoBack: () => void;
   onNavigateAssistantWithPrompt: (projectId: string, prompt: string, receiptId: string) => void;
   onOpenReceipt: (receiptId: string) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-function formatBRL(v: number): string {
-  return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+function formatBRL(val: number): string {
+  return Number(val || 0).toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  });
 }
 
 export const AuditarScreen: React.FC<AuditarScreenProps> = ({
   data,
   projects,
+  activeProjectId,
   loading,
   activeFilter,
   onChangeFilter,
   onRefresh,
-  onGoBack,
   onNavigateAssistantWithPrompt,
   onOpenReceipt,
   onNotify,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [scanning, setScanning] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [resolvingId, setResolvingId] = useState<string | null>(null);
-  const [showCustomRuleModal, setShowCustomRuleModal] = useState(false);
-  const [showUploadHintModal, setShowUploadHintModal] = useState(false);
-  const [thresholdInput, setThresholdInput] = useState('10');
-  const [uploadProjectId, setUploadProjectId] = useState('');
-  const [manualText, setManualText] = useState('');
 
-  const handleRunScan = async () => {
+  const [scanning, setScanning] = useState(false);
+  const [scanResultMsg, setScanResultMsg] = useState<string | null>(null);
+  const [scanStep, setScanStep] = useState(0);
+  const [lastUploadVerdict, setLastUploadVerdict] = useState<ReceiptUploadResponse | null>(null);
+
+  const [expandedAlertId, setExpandedAlertId] = useState<string | null>(null);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [updatingRule, setUpdatingRule] = useState(false);
+
+  const handleRunDbScan = async () => {
     setScanning(true);
+    setScanStep(1);
+    setLastUploadVerdict(null);
+    const timer = window.setInterval(() => {
+      setScanStep((p) => (p < 4 ? p + 1 : 4));
+    }, 320);
+
     try {
-      const res = await apiRequest<{ scannedCount: number; newAlertsCount: number }>('/api/audit/scan', {
-        method: 'POST',
-      });
-      await onRefresh();
-      onNotify(
-        `Varredura concluída em ${res.scannedCount} recibo(s): ${res.newAlertsCount} novo(s) alerta(s).`,
-        'success'
+      const res = await apiRequest<{
+        scannedCount: number;
+        newAlertsCount: number;
+        r2VerifiedCount?: number;
+        r2MismatchCount?: number;
+      }>('/api/audit/scan', { method: 'POST' });
+      window.clearInterval(timer);
+      setScanStep(4);
+      setScanResultMsg(
+        `Varredura em 4 camadas concluída: ${res.scannedCount} recibo(s) analisado(s) • ${
+          res.r2VerifiedCount ?? 0
+        } documento(s) íntegro(s) no Cloudflare R2${
+          res.r2MismatchCount ? ` • ${res.r2MismatchCount} divergência(s) R2` : ''
+        } • ${res.newAlertsCount} novo(s) alerta(s).`
       );
+      await onRefresh();
+      onNotify('Varredura forense + checagem Cloudflare R2 concluída!', 'success');
     } catch (err) {
+      window.clearInterval(timer);
+      setScanStep(0);
       onNotify(err instanceof Error ? err.message : 'Erro ao executar varredura.', 'error');
     } finally {
       setScanning(false);
     }
   };
 
-  const handleToggleRule = async (key: keyof AuditRules, value: boolean | number) => {
+  const handleQuickAuditUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setScanning(true);
+    setScanStep(1);
+    setScanResultMsg(null);
+    const timer = window.setInterval(() => {
+      setScanStep((p) => (p < 4 ? p + 1 : 4));
+    }, 600);
+
     try {
-      await apiRequest('/api/audit/rules', {
-        method: 'PUT',
-        body: JSON.stringify({ [key]: value }),
-      });
+      const fd = new FormData();
+      fd.append('file', file);
+      const pid = activeProjectId || projects[0]?.id;
+      if (pid) fd.append('projectId', pid);
+
+      const res = await apiUpload<ReceiptUploadResponse>('/api/receipts/upload', fd);
+      window.clearInterval(timer);
+      setScanStep(4);
+      setLastUploadVerdict(res);
       await onRefresh();
-      onNotify('Regra de auditoria atualizada!', 'success');
+      onNotify('Comprovante salvo no Cloudflare R2 e periciado pelo Motor IA!', 'success');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao salvar regra.', 'error');
+      window.clearInterval(timer);
+      setScanStep(0);
+      onNotify(err instanceof Error ? err.message : 'Falha na perícia do arquivo.', 'error');
+    } finally {
+      setScanning(false);
     }
   };
 
-  const handleResolveAlert = async (alert: AuditAlertRow, action: string, aiPrompt?: string) => {
+  const handleResolveAlert = async (alert: AuditAlertRow, action: string) => {
     setResolvingId(alert.id);
     try {
-      await apiRequest(`/api/audit/alerts/${alert.id}/resolve`, {
-        method: 'POST',
-        body: JSON.stringify({ action }),
-      });
+      const res = await apiRequest<{ savingsEarned: number }>(
+        `/api/audit/alerts/${alert.id}/resolve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ action }),
+        }
+      );
       await onRefresh();
-      if (aiPrompt) {
-        onNavigateAssistantWithPrompt(alert.project_id, aiPrompt, alert.receipt_id);
-      } else {
-        onNotify(`Alerta atualizado (${action})! +50 XP creditados.`, 'success');
-      }
+      onNotify(
+        res.savingsEarned > 0
+          ? `Alerta resolvido! Economia de ${formatBRL(res.savingsEarned)} registrada.`
+          : 'Alerta tratado e movido para o log forense!',
+        'success'
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao resolver alerta.', 'error');
     } finally {
@@ -97,482 +141,408 @@ export const AuditarScreen: React.FC<AuditarScreenProps> = ({
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
+  const handleToggleRule = async (field: string, value: boolean) => {
+    setUpdatingRule(true);
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      if (uploadProjectId || projects[0]?.id) {
-        formData.append('projectId', uploadProjectId || projects[0].id);
-      }
-      const res = await apiRequest<{ receiptId: string; shortCode: string; alertsCount: number }>('/api/receipts/upload', {
-        method: 'POST',
-        body: formData,
+      await apiRequest('/api/audit/rules', {
+        method: 'PUT',
+        body: JSON.stringify({ [field]: value }),
       });
       await onRefresh();
-      onNotify(
-        `Comprovante ${res.shortCode} auditado! ${res.alertsCount} alerta(s) detectado(s).`,
-        res.alertsCount > 0 ? 'info' : 'success'
-      );
+      onNotify('Regra forense atualizada!', 'info');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao enviar comprovante.', 'error');
+      onNotify(err instanceof Error ? err.message : 'Erro ao atualizar regra.', 'error');
     } finally {
-      setUploading(false);
-      e.target.value = '';
+      setUpdatingRule(false);
     }
   };
 
-  const handleManualAnalyze = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualText.trim()) return;
-    setUploading(true);
+  const copyWhatsAppContest = async (alert: AuditAlertRow) => {
+    const msg = `Olá! Nosso sistema AuditaObra detectou uma inconsistência (${alert.title}) no valor de ${formatBRL(alert.amount_at_risk)}: ${alert.forensic_message}`;
     try {
-      const formData = new FormData();
-      formData.append('manualHint', manualText.trim());
-      if (uploadProjectId || projects[0]?.id) {
-        formData.append('projectId', uploadProjectId || projects[0].id);
-      }
-      const res = await apiRequest<{ receiptId: string; shortCode: string; alertsCount: number }>('/api/receipts/upload', {
-        method: 'POST',
-        body: formData,
-      });
-      setManualText('');
-      setShowUploadHintModal(false);
-      await onRefresh();
-      onNotify(`Recibo ${res.shortCode} processado pela IA (${res.alertsCount} alerta(s))!`, 'success');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao analisar texto.', 'error');
-    } finally {
-      setUploading(false);
+      await navigator.clipboard.writeText(msg);
+      onNotify('Mensagem de contestação copiada para WhatsApp!', 'success');
+    } catch {
+      onNotify('Não foi possível copiar.', 'error');
     }
   };
 
-  if (loading && !data) {
-    return (
-      <div className="screen-loading">
-        <i className="fas fa-circle-notch fa-spin" />
-        <p>Carregando Central de Auditoria...</p>
-      </div>
-    );
-  }
-
-  const kpis = data?.kpis;
+  const riskTotal = data?.kpis.riskTotal ?? 0;
+  const savedMonth = data?.kpis.savedMonth ?? 0;
+  const integrityScore = data?.kpis.integrityScore ?? 94;
+  const activeCount = data?.kpis.activeCount ?? 0;
   const alerts = data?.alerts || [];
-  const rules = data?.rules;
-  const summary = data?.summary;
 
-  const filters = [
-    { key: 'TODOS', label: `Todos (${kpis?.activeCount ?? alerts.length})` },
+  const filterPills = [
+    { key: 'TODOS', label: 'Todos' },
     { key: 'PIX_AGENDADO', label: 'PIX Agendado' },
     { key: 'DUPLICIDADE', label: 'Duplicados' },
-    { key: 'CNPJ', label: 'CNPJ/Fiscal' },
     { key: 'SOBREPRECO', label: 'Sobrepreço' },
+    { key: 'CNPJ', label: 'CNPJ/CPF' },
   ];
 
   return (
-    <div className="screen-shell">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp,.pdf,application/pdf,.xml,application/xml,text/xml"
-        className="hidden-file-input"
-        onChange={handleFileUpload}
-      />
-
-      <header className="detail-header">
-        <button type="button" className="icon-btn" onClick={onGoBack} aria-label="Voltar">
-          <i className="fas fa-chevron-left" />
-        </button>
-        <div className="header-title-area header-title-center">
-          <h2>Central de Auditoria IA 🛡️</h2>
-          <p>Auditor Forense • {kpis?.activeCount ?? 0} pendência(s) detectada(s)</p>
-        </div>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={() => setShowUploadHintModal(true)}
-          title="Subir novo comprovante ou texto"
-        >
-          <i className="fas fa-plus-circle" />
-        </button>
-      </header>
-
-      <div className="content-scroll">
-        {/* KPIs */}
-        <div className="audit-kpi-grid">
-          <div className="audit-kpi-card risk">
-            <h4>Em Risco:</h4>
-            <h2>
-              {formatBRL(kpis?.riskTotal ?? 0)} <i className="fas fa-exclamation-triangle" style={{ fontSize: 10 }} />
-            </h2>
-            <p>{kpis?.activeCount ?? 0} incidência(s) ativa(s)</p>
+    <section className="tab-screen space-y-4">
+      {/* 3 KPIs Superiores */}
+      <div className="grid grid-cols-3 gap-2">
+        <div className="fintech-card p-2.5 border-l-4 border-l-rose-500">
+          <div className="text-[9.5px] font-bold uppercase text-rose-600">Risco Detectado</div>
+          <div className="font-mono font-bold text-xs text-slate-900 mt-0.5">
+            {formatBRL(riskTotal).replace(',00', '')}
           </div>
-          <div className="audit-kpi-card savings">
-            <h4>Economia Mês:</h4>
-            <h2>
-              {formatBRL(kpis?.savedMonth ?? 1150)} <i className="fas fa-trophy" style={{ fontSize: 10 }} />
-            </h2>
-            <p>Evitado em fraudes</p>
-          </div>
-          <div className="audit-kpi-card score">
-            <h4>Score Integridade:</h4>
-            <h2>
-              {kpis?.integrityScore ?? 96}% <i className="fas fa-check-circle" style={{ fontSize: 10 }} />
-            </h2>
-            <p>Excelente • Nível 10</p>
-          </div>
+          <div className="text-[9px] text-slate-400">{activeCount} bloqueio(s) ativo(s)</div>
         </div>
 
-        {/* Filtros */}
-        <div className="filters-scroll">
-          {filters.map((f) => (
-            <button
-              key={f.key}
-              type="button"
-              className={`filter-pill ${activeFilter === f.key ? 'active' : ''}`}
-              onClick={() => onChangeFilter(f.key)}
-            >
-              {f.label}
-            </button>
-          ))}
+        <div className="fintech-card p-2.5 border-l-4 border-l-emerald-500">
+          <div className="text-[9.5px] font-bold uppercase text-emerald-600">Economia Gerada</div>
+          <div className="font-mono font-bold text-xs text-slate-900 mt-0.5">
+            {formatBRL(savedMonth).replace(',00', '')}
+          </div>
+          <div className="text-[9px] text-slate-400">Acumulado obra</div>
         </div>
 
-        {/* Varredura Forense */}
-        <div className="scan-card">
-          <div className="scan-title">
-            Varredura Forense Ativa <i className="fas fa-search text-light" style={{ fontSize: 12 }} />
+        <div className="fintech-card p-2.5 border-l-4 border-l-sky-500">
+          <div className="text-[9.5px] font-bold uppercase text-sky-600">Score Forense</div>
+          <div className="font-mono font-bold text-xs text-slate-900 mt-0.5">
+            {integrityScore} / 100
           </div>
-          <div className="scan-desc">IA revisando metadados, chaves PIX e notas em tempo real</div>
-
-          <button type="button" className="btn-scan" disabled={scanning} onClick={handleRunScan}>
-            <span className="scan-badge">Lê em 3s!</span>
-            <i className={`fas ${scanning ? 'fa-spinner fa-spin' : 'fa-bolt'}`} />
-            {scanning ? 'Executando Varredura Forense...' : 'Rodar Auditoria Completa Agora'}
-          </button>
-
-          <div className="upload-action-strip">
-            <button
-              type="button"
-              className="btn-upload-doc"
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <i className={`fas ${uploading ? 'fa-spinner fa-spin' : 'fa-camera'}`} />
-              {uploading ? 'Auditando Arquivo...' : 'Subir Nota / PIX / XML (IA + Forense)'}
-            </button>
-          </div>
-
-          <div className="toggle-row">
-            <span>
-              Bloqueio Automático de PIX Agendado: {rules?.block_scheduled_pix ? 'ON' : 'OFF'}
-            </span>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={Boolean(rules?.block_scheduled_pix)}
-                onChange={(e) => handleToggleRule('block_scheduled_pix', e.target.checked)}
-              />
-              <span className="slider" />
-            </label>
-          </div>
-        </div>
-
-        {/* Lista de Alertas */}
-        {alerts.length === 0 ? (
-          <div className="card empty-audit-card">
-            <i className="fas fa-shield-alt" />
-            <h4>Nenhum alerta pendente neste filtro!</h4>
-            <p>Todos os comprovantes filtrados estão em conformidade.</p>
-          </div>
-        ) : (
-          alerts.map((alert) => {
-            const isDanger = alert.severity === 'danger' || alert.alert_type === 'PIX_AGENDADO';
-            const isResolving = resolvingId === alert.id;
-
-            let leftBtn = { label: 'Resolver (IA)', icon: 'fa-comments', action: 'RESOLVER', prompt: '' };
-            let rightBtn = { label: 'Aceitar', icon: 'fa-check', action: 'ACEITAR' };
-
-            if (alert.alert_type === 'PIX_AGENDADO') {
-              leftBtn = {
-                label: 'Cobrar PIX Definitivo (IA)',
-                icon: 'fa-comments',
-                action: 'COBRAR_PIX',
-                prompt: `Cobrar comprovante de PIX definitivo liquidado referente a: ${alert.subtitle}`,
-              };
-              rightBtn = { label: 'Rejeitar', icon: 'fa-times', action: 'REJEITAR' };
-            } else if (alert.alert_type === 'DUPLICIDADE') {
-              leftBtn = { label: 'Mesclar / Excluir Cópia', icon: 'fa-trash', action: 'MESCLAR', prompt: '' };
-              rightBtn = { label: 'Manter Ambas', icon: 'fa-check', action: 'MANTER' };
-            } else if (alert.alert_type === 'CNPJ_IRREGULAR') {
-              leftBtn = {
-                label: 'Solicitar Nota Válida',
-                icon: 'fa-envelope',
-                action: 'SOLICITAR_NOTA',
-                prompt: `Solicitar nota fiscal regular e válida referente a: ${alert.subtitle}`,
-              };
-              rightBtn = { label: 'Bloquear Fornecedor', icon: 'fa-lock', action: 'BLOQUEAR_FORNECEDOR' };
-            } else if (alert.alert_type === 'SOBREPRECO') {
-              leftBtn = {
-                label: 'Negociar Desconto (IA)',
-                icon: 'fa-comments',
-                action: 'NEGOCIAR',
-                prompt: `Negociar desconto por sobrepreço detectado em: ${alert.subtitle}`,
-              };
-              rightBtn = { label: 'Aceitar Valor', icon: 'fa-check', action: 'ACEITAR' };
-            }
-
-            return (
-              <div key={alert.id} className={`alert-card ${isDanger ? 'danger' : 'warning'}`}>
-                <button
-                  type="button"
-                  className="alert-title-btn"
-                  onClick={() => onOpenReceipt(alert.receipt_id)}
-                >
-                  <i
-                    className={`fas ${
-                      alert.alert_type === 'DUPLICIDADE'
-                        ? 'fa-copy'
-                        : alert.alert_type === 'SOBREPRECO'
-                        ? 'fa-lightbulb'
-                        : 'fa-exclamation-triangle'
-                    }`}
-                  />
-                  <span>{alert.title}</span>
-                </button>
-                <div className="alert-subtitle">{alert.subtitle}</div>
-
-                <div
-                  className={`alert-box ${
-                    isDanger || alert.alert_type === 'CNPJ_IRREGULAR' ? 'red-text' : ''
-                  }`}
-                >
-                  <i
-                    className={`fas ${
-                      alert.alert_type === 'DUPLICIDADE'
-                        ? 'fa-file-invoice'
-                        : alert.alert_type === 'CNPJ_IRREGULAR'
-                        ? 'fa-ban'
-                        : 'fa-search'
-                    }`}
-                  />
-                  <span>{alert.forensic_message}</span>
-                </div>
-
-                <div className="alert-actions">
-                  <button
-                    type="button"
-                    className="btn-alert-outline"
-                    disabled={isResolving}
-                    onClick={() => handleResolveAlert(alert, leftBtn.action, leftBtn.prompt || undefined)}
-                  >
-                    <i className={`fas ${leftBtn.icon}`} /> {leftBtn.label}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-alert-solid"
-                    disabled={isResolving}
-                    onClick={() => handleResolveAlert(alert, rightBtn.action)}
-                  >
-                    {rightBtn.label} <i className={`fas ${rightBtn.icon}`} />
-                  </button>
-                </div>
-              </div>
-            );
-          })
-        )}
-
-        {/* Regras de Auditoria */}
-        <div className="rules-card">
-          <div className="summary-title">
-            Regras de Auditoria Automática <i className="fas fa-cog text-light" />
-          </div>
-
-          <div className="rule-item">
-            <span>Bloquear PIX Agendado automaticamente</span>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={Boolean(rules?.block_scheduled_pix)}
-                onChange={(e) => handleToggleRule('block_scheduled_pix', e.target.checked)}
-              />
-              <span className="slider" />
-            </label>
-          </div>
-          <div className="rule-item">
-            <span>Checar CNPJ &amp; CNAE na Receita Federal</span>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={Boolean(rules?.check_cnpj_cnae)}
-                onChange={(e) => handleToggleRule('check_cnpj_cnae', e.target.checked)}
-              />
-              <span className="slider" />
-            </label>
-          </div>
-          <div className="rule-item">
-            <span>Alertar sobrepreço acima de {rules?.overprice_threshold_pct ?? 10}%</span>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={Boolean(rules?.alert_overprice_above_10)}
-                onChange={(e) => handleToggleRule('alert_overprice_above_10', e.target.checked)}
-              />
-              <span className="slider" />
-            </label>
-          </div>
-          <div className="rule-item">
-            <span>Detectar itens pessoais / bebidas</span>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={Boolean(rules?.detect_personal_items)}
-                onChange={(e) => handleToggleRule('detect_personal_items', e.target.checked)}
-              />
-              <span className="slider" />
-            </label>
-          </div>
-
-          <button
-            type="button"
-            className="btn-link"
-            onClick={() => {
-              setThresholdInput(String(rules?.overprice_threshold_pct ?? 10));
-              setShowCustomRuleModal(true);
-            }}
-          >
-            <i className="fas fa-cog" /> Gerenciar Regras Customizadas
-          </button>
-        </div>
-
-        {/* Resumo Concluído */}
-        <div className="summary-card">
-          <div className="summary-title">
-            Resumo de Auditorias Concluídas <i className="fas fa-check-circle" style={{ color: 'var(--green)' }} />
-          </div>
-
-          <div className="summary-content">
-            <h4>
-              <i className="fas fa-check-circle" /> {summary?.approvedReceiptsCount ?? 79} Recibos Aprovados sem Ressalvas
-            </h4>
-            <p>
-              <i className="far fa-clock" /> Última varredura: {summary?.lastScanLabel || 'Hoje'}
-            </p>
-            <p>
-              Economia estimada em fraudes e erros:{' '}
-              <strong style={{ color: 'var(--green)' }}>{formatBRL(summary?.savedMonth ?? 1150)}</strong>
-            </p>
-          </div>
-
-          <button
-            type="button"
-            className="btn-export-log"
-            onClick={() =>
-              downloadBlob('/api/audit/export-log', 'log_forense_auditoria.csv')
-                .then(() => onNotify('Log forense exportado!', 'success'))
-                .catch((e) => onNotify(e.message, 'error'))
-            }
-          >
-            Exportar Log Forense para Contador (CSV) <i className="fas fa-download" />
-          </button>
-        </div>
-
-        <div className="chat-bubble">
-          <div className="avatar">
-            <i className="fas fa-robot" />
-          </div>
-          <p>
-            <strong>Copiloto IA:</strong> &ldquo;Tudo verificado por aqui. Alguma dúvida sobre as regras?&rdquo;
-          </p>
+          <div className="text-[9px] text-slate-400">Blindagem alta</div>
         </div>
       </div>
 
-      {/* Modal: Regras Customizadas */}
-      {showCustomRuleModal && (
-        <div className="modal-overlay active" onClick={() => setShowCustomRuleModal(false)}>
-          <div className="modal-content modal-form" onClick={(e) => e.stopPropagation()}>
-            <h2>Tolerância de Sobrepreço (%)</h2>
-            <p>Defina o percentual máximo acima da média regional antes de disparar alerta.</p>
-            <label className="form-label">
-              Percentual (%)
-              <input
-                type="number"
-                min="1"
-                max="100"
-                value={thresholdInput}
-                onChange={(e) => setThresholdInput(e.target.value)}
-              />
-            </label>
-            <div className="modal-btn-row">
-              <button type="button" className="btn-secondary-modal" onClick={() => setShowCustomRuleModal(false)}>
-                Cancelar
-              </button>
-              <button
-                type="button"
-                className="btn-close"
-                onClick={async () => {
-                  await handleToggleRule('overprice_threshold_pct', Number(thresholdInput) || 10);
-                  setShowCustomRuleModal(false);
-                }}
-              >
-                Salvar Regra
-              </button>
+      {/* Scanner Forense Instantâneo */}
+      <div className="fintech-card p-4 bg-gradient-to-b from-white to-slate-50/90 border-emerald-200/80">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-2">
+            <span className="w-7 h-7 rounded-lg bg-slate-900 text-emerald-400 flex items-center justify-center text-xs">
+              <i className="fas fa-microscope" />
+            </span>
+            <div>
+              <h2 className="font-display font-bold text-xs text-slate-900">
+                Scanner Forense Instantâneo
+              </h2>
+              <p className="text-[10px] text-slate-500">
+                Validação cruzada Receita (CNPJ/CPF), BACEN, Edição &amp; SHA-256
+              </p>
             </div>
+          </div>
+          <span className="font-mono text-[9px] px-2 py-0.5 rounded bg-slate-900 text-emerald-300">
+            IA ENGINE
+          </span>
+        </div>
+
+        <input
+          id="audit-quick-input"
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,application/pdf,image/png,image/jpeg,image/webp,.zip,application/zip,.xml,text/xml"
+          className="sr-only"
+          onChange={handleQuickAuditUpload}
+        />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
+          <label
+            htmlFor="audit-quick-input"
+            className={`w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-slateDark via-tealDeep to-emeraldDeep text-white font-bold text-xs shadow-md hover:opacity-95 transition flex items-center justify-center gap-2 cursor-pointer ${
+              scanning ? 'opacity-60 pointer-events-none' : ''
+            }`}
+          >
+            <i className="fas fa-file-arrow-up text-emerald-300" />
+            <span>Auditar Extrato/PIX (PDF/IMG/ZIP)</span>
+          </label>
+
+          <button
+            type="button"
+            disabled={scanning}
+            onClick={handleRunDbScan}
+            className="w-full py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 font-bold text-xs transition flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <i className={`fas ${scanning ? 'fa-spinner fa-spin' : 'fa-shield-virus text-emeraldDeep'}`} />
+            <span>{scanning ? 'Varrendo...' : 'Reescanear Cofre'}</span>
+          </button>
+        </div>
+
+        {/* Etapas de Varredura em 4 Passos */}
+        {(scanning || scanStep > 0) && (
+          <div className="mt-3.5 pt-3 border-t border-slate-200/80 space-y-2">
+            {[
+              { icon: 'fa-building-columns', label: '1. Receita Federal (CNPJ vs CPF & CNAE)' },
+              { icon: 'fa-clock', label: '2. Bloqueio de PIX Agendado' },
+              { icon: 'fa-fingerprint', label: '3. Assinatura SHA-256 & Anti-Edição' },
+              { icon: 'fa-chart-line', label: '4. Benchmark SINAPI / Mercado' },
+            ].map((st, idx) => {
+              const done = scanStep >= idx + 1;
+              return (
+                <div
+                  key={st.label}
+                  className={`flex items-center justify-between text-[11px] p-2 rounded-lg transition ${
+                    done
+                      ? 'bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold'
+                      : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <i className={`fas ${st.icon} w-4 text-center`} /> {st.label}
+                  </span>
+                  <span className="font-mono text-[10px]">
+                    {done ? 'Verificado ✓' : 'Analisando...'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {scanResultMsg && (
+          <div className="mt-3 rounded-xl p-3 border bg-emerald-50 border-emerald-200 text-emerald-950 text-xs">
+            <div className="font-bold flex items-center gap-1.5">
+              <i className="fas fa-circle-check text-emeraldDeep" /> Varredura Concluída
+            </div>
+            <p className="text-[11px] mt-1">{scanResultMsg}</p>
+          </div>
+        )}
+
+        {lastUploadVerdict && (
+          <div
+            className={`mt-3 rounded-xl p-3 border text-xs ${
+              lastUploadVerdict.forensicReport.isAuthentic
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                : 'bg-rose-50 border-rose-200 text-rose-950'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 font-bold">
+              <span>
+                {lastUploadVerdict.forensicReport.verdict} •{' '}
+                {lastUploadVerdict.forensicReport.documentPersonType}
+              </span>
+              <span className="font-mono">
+                Score {lastUploadVerdict.forensicReport.authenticityScore}/100
+              </span>
+            </div>
+            <p className="text-[11px] mt-1">
+              {lastUploadVerdict.forensicReport.executiveSummary}
+            </p>
+            <button
+              type="button"
+              onClick={() => onOpenReceipt(lastUploadVerdict.receiptId)}
+              className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[10.5px] font-bold cursor-pointer"
+            >
+              <i className="fas fa-x-ray text-emerald-300" /> Abrir Relatório Completo do PIX
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Regras de Blindagem Automática */}
+      {data?.rules && (
+        <div className="fintech-card p-3.5">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="font-display font-bold text-xs text-slate-900">
+              Regras de Bloqueio Automático
+            </h3>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await downloadAuthenticatedFile('/api/audit/export-log', 'log_forense_auditoria.csv');
+                  await onRefresh();
+                  onNotify('Log forense salvo no R2 e baixado!', 'success');
+                } catch (err) {
+                  onNotify(err instanceof Error ? err.message : 'Erro ao exportar log.', 'error');
+                }
+              }}
+              className="text-[10.5px] font-bold text-emeraldDeep hover:underline flex items-center gap-1 cursor-pointer"
+            >
+              <i className="fas fa-download" /> Log CSV
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              {
+                key: 'block_scheduled_pix',
+                label: 'Bloquear PIX Agendado',
+                checked: data.rules.block_scheduled_pix !== 0,
+              },
+              {
+                key: 'check_cnpj_cnae',
+                label: 'Validar CNPJ/CPF',
+                checked: data.rules.check_cnpj_cnae !== 0,
+              },
+              {
+                key: 'detect_duplicate_notes',
+                label: 'Anti-Duplicidade SHA-256',
+                checked: (data.rules.detect_duplicate_notes ?? 1) !== 0,
+              },
+              {
+                key: 'alert_overprice_above_10',
+                label: 'Sobrepreço SINAPI',
+                checked: data.rules.alert_overprice_above_10 !== 0,
+              },
+            ].map((r) => (
+              <label
+                key={r.key}
+                className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200/70 rounded-xl px-2.5 py-2 cursor-pointer"
+              >
+                <span className="text-[10.5px] font-semibold text-slate-700 leading-tight">
+                  {r.label}
+                </span>
+                <input
+                  type="checkbox"
+                  disabled={updatingRule}
+                  checked={r.checked}
+                  onChange={(e) => handleToggleRule(r.key, e.target.checked)}
+                  className="accent-emeraldDeep w-3.5 h-3.5 cursor-pointer"
+                />
+              </label>
+            ))}
           </div>
         </div>
       )}
 
-      {/* Modal: Enviar Comprovante / Texto para Auditoria IA */}
-      {showUploadHintModal && (
-        <div className="modal-overlay active" onClick={() => setShowUploadHintModal(false)}>
-          <div className="modal-content modal-form" onClick={(e) => e.stopPropagation()}>
-            <h2>Auditar Novo Comprovante</h2>
-            <form onSubmit={handleManualAnalyze} className="form-stack">
-              <label className="form-label">
-                Projeto Destino
-                <select
-                  value={uploadProjectId || projects[0]?.id || ''}
-                  onChange={(e) => setUploadProjectId(e.target.value)}
-                >
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} • {p.client_name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="btn-upload-doc"
-                onClick={() => {
-                  setShowUploadHintModal(false);
-                  fileInputRef.current?.click();
-                }}
+      {/* Filtros em Pílulas */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        {filterPills.map((fp) => (
+          <button
+            key={fp.key}
+            type="button"
+            onClick={() => onChangeFilter(fp.key)}
+            className={`px-3 py-1.5 rounded-full text-[11px] shrink-0 transition cursor-pointer ${
+              activeFilter === fp.key
+                ? 'font-bold bg-slate-900 text-white'
+                : 'font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {fp.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Lista de Auditorias Expansíveis */}
+      {loading && alerts.length === 0 ? (
+        <div className="fintech-card p-6 text-center text-xs text-slate-500">
+          <i className="fas fa-circle-notch fa-spin text-emeraldDeep mr-2" />
+          Carregando alertas forenses...
+        </div>
+      ) : alerts.length === 0 ? (
+        <div className="fintech-card p-6 text-center text-xs text-slate-500">
+          <i className="fas fa-shield-check text-2xl text-emeraldDeep mb-2 block" />
+          Nenhuma pendência aberta para o filtro selecionado!
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {alerts.map((al) => {
+            const isDanger = al.severity === 'danger';
+            const isOpen = expandedAlertId === al.id;
+            const badgeText =
+              al.alert_type === 'PIX_AGENDADO'
+                ? 'PIX AGENDADO'
+                : al.alert_type === 'ADULTERACAO'
+                ? 'ADULTERAÇÃO'
+                : al.alert_type === 'DUPLICIDADE'
+                ? 'DUPLICADO'
+                : al.alert_type === 'SOBREPRECO'
+                ? 'ALERTA SINAPI'
+                : 'CRÍTICO';
+
+            return (
+              <div
+                key={al.id}
+                className={`fintech-card p-3.5 border-l-4 ${
+                  isDanger ? 'border-l-rose-500' : 'border-l-amber-500'
+                }`}
               >
-                <i className="fas fa-file-upload" /> Escolher Imagem / PDF / XML
-              </button>
-              <label className="form-label">
-                Ou cole texto de comprovante / PIX:
-                <textarea
-                  rows={3}
-                  placeholder="Ex: PIX Agendado para 12/12/2026 - Depósito Central CNPJ 12.345.678/0001-90 - R$ 540,00 Cabo Flexível 4mm"
-                  value={manualText}
-                  onChange={(e) => setManualText(e.target.value)}
-                />
-              </label>
-              <div className="modal-btn-row">
-                <button type="button" className="btn-secondary-modal" onClick={() => setShowUploadHintModal(false)}>
-                  Cancelar
-                </button>
-                <button type="submit" className="btn-close" disabled={uploading}>
-                  {uploading ? 'Auditando...' : 'Analisar com IA'}
-                </button>
+                <div
+                  onClick={() => setExpandedAlertId(isOpen ? null : al.id)}
+                  className="cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span
+                      className={`text-[9.5px] font-mono font-bold px-2 py-0.5 rounded border ${
+                        isDanger
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                      }`}
+                    >
+                      {badgeText}
+                    </span>
+                    <span className="font-mono font-bold text-xs text-slate-900">
+                      {formatBRL(al.amount_at_risk)}
+                    </span>
+                  </div>
+                  <h4 className="font-display font-bold text-xs text-slate-900 mt-1">
+                    {al.title}
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">{al.subtitle}</p>
+                  <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-400">
+                    <span>Clique para resolver ou inspecionar</span>
+                    <span className="font-bold text-emeraldDeep flex items-center gap-1">
+                      Detalhes Forenses{' '}
+                      <i className={`fas fa-chevron-${isOpen ? 'up' : 'down'} text-[9px]`} />
+                    </span>
+                  </div>
+                </div>
+
+                {isOpen && (
+                  <div className="mt-3 pt-3 border-t border-slate-200/80 space-y-2.5 text-[11px]">
+                    <p className="text-slate-700 leading-relaxed">{al.forensic_message}</p>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={resolvingId === al.id}
+                        onClick={() => handleResolveAlert(al, 'REJEITAR')}
+                        className="py-2 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10.5px] cursor-pointer"
+                      >
+                        Bloquear &amp; Rejeitar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resolvingId === al.id}
+                        onClick={() => handleResolveAlert(al, 'MANTER')}
+                        className="py-2 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[10.5px] cursor-pointer"
+                      >
+                        Aprovar Mesmo Assim
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => copyWhatsAppContest(al)}
+                        className="py-2 px-2.5 rounded-xl bg-emeraldDeep hover:bg-emerald-700 text-white font-bold text-[10.5px] flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <i className="fab fa-whatsapp text-xs" /> Copiar Contestação
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenReceipt(al.receipt_id)}
+                        className="py-2 px-2.5 rounded-xl bg-slate-900 text-white font-bold text-[10.5px] flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <i className="fas fa-x-ray text-emerald-300" /> Abrir Laudo PIX
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onNavigateAssistantWithPrompt(
+                          al.project_id,
+                          `Redija uma cobrança firme sobre o alerta "${al.title}" (${formatBRL(al.amount_at_risk)}): ${al.forensic_message}`,
+                          al.receipt_id
+                        )
+                      }
+                      className="w-full py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[10.5px] flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <i className="fas fa-wand-magic-sparkles" /> Redigir Notificação no Assistente IA
+                    </button>
+                  </div>
+                )}
               </div>
-            </form>
-          </div>
+            );
+          })}
         </div>
       )}
-    </div>
+    </section>
   );
 };

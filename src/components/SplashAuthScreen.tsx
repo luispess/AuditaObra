@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AuthSessionResponse, OtpRequestResponse } from '../types/copiloto';
 import { apiRequest } from '../services/apiClient';
+import { getNicheById, NICHES_CATALOG, NicheId } from '../../shared/niches';
+import { resizeImageFileToDataUrl } from '../utils/imageResize';
 
 interface SplashAuthScreenProps {
   playSplash?: boolean;
@@ -8,7 +10,9 @@ interface SplashAuthScreenProps {
   onNotify?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-type ChannelType = 'whatsapp' | 'email';
+type LoginMode = 'password' | 'otp';
+type ChannelType = 'whatsapp' | 'email' | 'document';
+type AuthView = 'login' | 'register';
 type AuthStep = 'identify' | 'otp' | 'success';
 
 function formatPhoneMask(raw: string): string {
@@ -26,6 +30,40 @@ function formatPhoneMask(raw: string): string {
   return '';
 }
 
+function formatCpfCnpjMask(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 14);
+  if (digits.length <= 11) {
+    if (digits.length > 9) {
+      return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`;
+    }
+    if (digits.length > 6) {
+      return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6)}`;
+    }
+    if (digits.length > 3) {
+      return `${digits.slice(0, 3)}.${digits.slice(3)}`;
+    }
+    return digits;
+  }
+  return `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8, 12)}-${digits.slice(12)}`;
+}
+
+function detectIdentifierHint(raw: string): { label: string; icon: string } | null {
+  const val = raw.trim();
+  if (!val) return null;
+  if (val.includes('@') || /[a-zA-Z]/.test(val)) {
+    return { label: 'E-mail', icon: 'far fa-envelope' };
+  }
+  const digits = val.replace(/\D/g, '');
+  if (digits.length === 14) return { label: 'CNPJ', icon: 'fas fa-building' };
+  if (digits.length === 11 && !val.includes('(') && !val.includes('-')) {
+    return { label: 'CPF / WhatsApp', icon: 'fas fa-id-card' };
+  }
+  if (val.includes('(') || digits.length >= 10) {
+    return { label: 'WhatsApp / CPF', icon: 'fab fa-whatsapp' };
+  }
+  return { label: 'CPF / CNPJ / Tel', icon: 'fas fa-id-card' };
+}
+
 export const SplashAuthScreen: React.FC<SplashAuthScreenProps> = ({
   playSplash = true,
   onAuthenticated,
@@ -36,11 +74,23 @@ export const SplashAuthScreen: React.FC<SplashAuthScreenProps> = ({
   const [splashProgress, setSplashProgress] = useState(0);
   const [splashStatusText, setSplashStatusText] = useState('Iniciando auditoria forense...');
 
-  // Auth step states
+  // Mode: Login vs Cadastro
+  const [authView, setAuthView] = useState<AuthView>('login');
+
+  // Login mode: Com Senha vs Código Rápido (OTP)
+  const [loginMode, setLoginMode] = useState<LoginMode>('password');
   const [step, setStep] = useState<AuthStep>('identify');
+
+  // Login com senha
+  const [loginIdentifier, setLoginIdentifier] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+
+  // Login com código rápido (OTP)
   const [channel, setChannel] = useState<ChannelType>('whatsapp');
   const [phoneInput, setPhoneInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
+  const [docOtpInput, setDocOtpInput] = useState('');
   const [nameInput, setNameInput] = useState('');
 
   const [identifyError, setIdentifyError] = useState<string | null>(null);
@@ -54,6 +104,25 @@ export const SplashAuthScreen: React.FC<SplashAuthScreenProps> = ({
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [resendInfo, setResendInfo] = useState<string | null>(null);
   const [verifiedSession, setVerifiedSession] = useState<AuthSessionResponse | null>(null);
+
+  // Registration states
+  const [selectedNicheId, setSelectedNicheId] = useState<NicheId>('obras_imoveis');
+  const [regName, setRegName] = useState('');
+  const [regOrgName, setRegOrgName] = useState('');
+  const [regDocument, setRegDocument] = useState('');
+  const [regBirthDate, setRegBirthDate] = useState('');
+  const [regOfficialDoc, setRegOfficialDoc] = useState('');
+  const [regAvatarUrl, setRegAvatarUrl] = useState('');
+  const [regPhotoLoading, setRegPhotoLoading] = useState(false);
+  const [regPhotoError, setRegPhotoError] = useState<string | null>(null);
+  const [regPhone, setRegPhone] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [showRegConfirmPassword, setShowRegConfirmPassword] = useState(false);
+  const [regError, setRegError] = useState<string | null>(null);
+  const [regSubmitting, setRegSubmitting] = useState(false);
 
   const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
@@ -87,9 +156,14 @@ export const SplashAuthScreen: React.FC<SplashAuthScreenProps> = ({
     if (step !== 'success' || !verifiedSession) return;
     const timer = window.setTimeout(() => {
       onAuthenticated(verifiedSession);
-    }, 750);
+    }, 800);
     return () => window.clearTimeout(timer);
   }, [step, verifiedSession, onAuthenticated]);
+
+  const handleSelectLoginMode = (nextMode: LoginMode) => {
+    setLoginMode(nextMode);
+    setIdentifyError(null);
+  };
 
   const handleSelectChannel = (nextChannel: ChannelType) => {
     setChannel(nextChannel);
@@ -102,27 +176,75 @@ export const SplashAuthScreen: React.FC<SplashAuthScreenProps> = ({
   };
 
   const handleUseDemoContact = () => {
-    if (channel === 'whatsapp') {
+    if (loginMode === 'password') {
+      setLoginIdentifier('mariana.silva@copilotoobra.com.br');
+      setLoginPassword('Audita@123');
+    } else if (channel === 'whatsapp') {
       setPhoneInput('(11) 98765-4321');
-    } else {
+    } else if (channel === 'email') {
       setEmailInput('mariana.silva@copilotoobra.com.br');
+    } else {
+      setDocOtpInput('04.252.011/0001-10');
     }
     setNameInput('Mariana Silva');
     setIdentifyError(null);
   };
 
+  const handleLoginWithPassword = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+
+    const cleanId = loginIdentifier.trim();
+    if (!cleanId) {
+      setIdentifyError('Digite seu E-mail, número do WhatsApp, CPF ou CNPJ.');
+      return;
+    }
+    if (!loginPassword) {
+      setIdentifyError('Digite sua senha para acessar.');
+      return;
+    }
+
+    setIdentifyError(null);
+    setSubmitting(true);
+
+    try {
+      const session = await apiRequest<AuthSessionResponse>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          identifier: cleanId,
+          password: loginPassword,
+        }),
+      });
+
+      setVerifiedSession(session);
+      setStep('success');
+    } catch (err) {
+      setIdentifyError(err instanceof Error ? err.message : 'Falha ao validar suas credenciais.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const requestOtpChallenge = async (isResend = false) => {
-    const contactValue = channel === 'whatsapp' ? phoneInput.trim() : emailInput.trim();
+    let contactValue = '';
 
     if (channel === 'whatsapp') {
+      contactValue = phoneInput.trim();
       const rawPhone = phoneInput.replace(/\D/g, '');
       if (rawPhone.length < 10) {
         setIdentifyError('Digite um número de WhatsApp válido com DDD.');
         return;
       }
-    } else {
+    } else if (channel === 'email') {
+      contactValue = emailInput.trim();
       if (!emailInput.includes('@') || !emailInput.includes('.')) {
         setIdentifyError('Digite um endereço de e-mail válido.');
+        return;
+      }
+    } else {
+      contactValue = docOtpInput.trim();
+      const docDigits = docOtpInput.replace(/\D/g, '');
+      if (docDigits.length !== 11 && docDigits.length !== 14) {
+        setIdentifyError('Digite um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.');
         return;
       }
     }
@@ -234,17 +356,117 @@ export const SplashAuthScreen: React.FC<SplashAuthScreenProps> = ({
     }
   };
 
-  const handleBackToIdentify = () => {
-    setOtpError(null);
-    setResendInfo(null);
-    setStep('identify');
-  };
+  const handleRegPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
 
-  const handleEnterDashboard = () => {
-    if (verifiedSession) {
-      onAuthenticated(verifiedSession);
+    setRegPhotoError(null);
+    setRegError(null);
+    setRegPhotoLoading(true);
+    try {
+      const compressedDataUrl = await resizeImageFileToDataUrl(file, 512);
+      setRegAvatarUrl(compressedDataUrl);
+      onNotify?.('Foto de perfil adicionada com sucesso!', 'success');
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível carregar a foto. Tente PNG, JPG ou WEBP.';
+      setRegPhotoError(message);
+      onNotify?.(message, 'error');
+    } finally {
+      setRegPhotoLoading(false);
     }
   };
+
+  const handleSubmitRegistration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const niche = getNicheById(selectedNicheId);
+
+    if (!regAvatarUrl) {
+      setRegPhotoError('Envie sua foto ou logotipo da empresa para continuar.');
+      setRegError('Envie sua foto ou logotipo da empresa para continuar.');
+      return;
+    }
+    if (!regName.trim() || regName.trim().length < 3) {
+      setRegError('Informe seu nome completo.');
+      return;
+    }
+    if (!regOrgName.trim()) {
+      setRegError('Informe o nome da sua empresa ou organização.');
+      return;
+    }
+    const docDigits = regDocument.replace(/\D/g, '');
+    if (docDigits.length !== 11 && docDigits.length !== 14) {
+      setRegError('Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.');
+      return;
+    }
+    if (!regBirthDate) {
+      setRegError('Informe sua data de nascimento.');
+      return;
+    }
+    if (niche.requiresOfficialDoc && (!regOfficialDoc.trim() || regOfficialDoc.trim().length < 3)) {
+      setRegError(`Informe seu documento oficial (${niche.officialDocLabel}) para este segmento.`);
+      return;
+    }
+    if (regPhone.replace(/\D/g, '').length < 10) {
+      setRegError('Informe seu número de WhatsApp com DDD.');
+      return;
+    }
+    if (!regEmail.includes('@') || !regEmail.includes('.')) {
+      setRegError('Informe um e-mail válido.');
+      return;
+    }
+    if (regPassword.length < 6) {
+      setRegError('Crie uma senha com pelo menos 6 caracteres.');
+      return;
+    }
+    if (regPassword !== regConfirmPassword) {
+      setRegError('As senhas digitadas não conferem.');
+      return;
+    }
+
+    setRegError(null);
+    setRegSubmitting(true);
+
+    try {
+      const session = await apiRequest<AuthSessionResponse>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          nicheId: selectedNicheId,
+          name: regName.trim(),
+          orgName: regOrgName.trim(),
+          documentNumber: regDocument.trim(),
+          birthDate: regBirthDate,
+          officialDoc: regOfficialDoc.trim(),
+          avatarUrl: regAvatarUrl,
+          phone: regPhone.trim(),
+          email: regEmail.trim(),
+          password: regPassword,
+          confirmPassword: regConfirmPassword,
+        }),
+      });
+
+      setVerifiedSession(session);
+      setTargetDisplay(regPhone.trim());
+      setAuthView('login');
+      setStep('success');
+      onNotify?.(`Cadastro concluído no segmento ${niche.title}!`, 'success');
+    } catch (err) {
+      setRegError(err instanceof Error ? err.message : 'Erro ao realizar cadastro.');
+    } finally {
+      setRegSubmitting(false);
+    }
+  };
+
+  const selectedNiche = getNicheById(selectedNicheId);
+  const docDigitsCount = regDocument.replace(/\D/g, '').length;
+  const identifierHint = detectIdentifierHint(loginIdentifier);
+  const passwordsMatch =
+    regPassword.length >= 6 && regConfirmPassword.length > 0 && regPassword === regConfirmPassword;
+  const passwordsMismatch =
+    regConfirmPassword.length > 0 && regPassword !== regConfirmPassword;
 
   return (
     <>
@@ -256,13 +478,13 @@ export const SplashAuthScreen: React.FC<SplashAuthScreenProps> = ({
 
         <div className="splash-center">
           <div className="mascot-ring">
-            <i className="fas fa-robot" />
+            <i className="fas fa-shield-halved" />
             <span className="shield-pin">
-              <i className="fas fa-shield-alt" />
+              <i className="fas fa-check" />
             </span>
           </div>
           <h1>AuditaObra</h1>
-          <p>Seu Copiloto de Obra &amp; Imóvel</p>
+          <p>Auditoria Forense &amp; Prestação de Contas</p>
         </div>
 
         <div className="splash-footer">
@@ -276,288 +498,905 @@ export const SplashAuthScreen: React.FC<SplashAuthScreenProps> = ({
         </div>
       </section>
 
-      {/* 2. CABEÇALHO DO LOGIN */}
+      {/* 2. CABEÇALHO DO LOGIN / CADASTRO */}
       <header className="splash-login-header">
-        <div className="brand-row">
-          <div className="brand-avatar">
-            <i className="fas fa-robot" />
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-3">
+            <div className="brand-avatar">
+              <i className="fas fa-shield-halved" />
+            </div>
+            <div>
+              <h2 className="font-display font-bold text-lg leading-tight">AuditaObra</h2>
+              <p className="text-[11px] opacity-90">
+                {authView === 'register'
+                  ? 'Cadastro Profissional & Nicho'
+                  : 'Copiloto de Auditoria & Contas'}
+              </p>
+            </div>
           </div>
-          <div>
-            <h2>AuditaObra</h2>
-            <p>Seu Copiloto de Obra &amp; Imóvel</p>
-          </div>
+
+          {authView === 'register' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setAuthView('login');
+                setRegError(null);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <i className="fas fa-arrow-left" /> Login
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setAuthView('register');
+                setIdentifyError(null);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-emerald-500/30 hover:bg-emerald-500/45 border border-emerald-300/40 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <i className="fas fa-user-plus" /> Cadastrar
+            </button>
+          )}
         </div>
+
         <div className="security-banner">
-          <i className="fas fa-shield-alt" style={{ fontSize: 15 }} />
+          <i className="fas fa-shield-halved text-sm shrink-0" />
           <span>
-            <strong>Acesso sem senha (OTP):</strong> vincule seu WhatsApp para enviar recibos direto da obra com
-            isolamento total de dados.
+            {authView === 'register'
+              ? 'Escolha seu segmento (apenas 1 nicho), crie sua senha e salve sua foto no Cloudflare R2.'
+              : 'Entre com E-mail, WhatsApp ou CPF/CNPJ e senha — ou via Código Rápido (OTP).'}
           </span>
         </div>
       </header>
 
-      {/* 3. CORPO DO LOGIN */}
+      {/* 3. CORPO DO LOGIN OU CADASTRO */}
       <main className="splash-login-body">
-        <div>
-          {/* ETAPA A: IDENTIFICAÇÃO */}
-          {step === 'identify' && (
-            <div className="splash-card">
-              <h3 className="step-title">Entrar ou Criar Conta</h3>
-              <p className="step-subtitle">
-                Escolha como deseja receber seu código de acesso rápido de 6 dígitos.
-              </p>
+        {authView === 'login' ? (
+          <>
+            <div>
+              {/* ETAPA A: IDENTIFICAÇÃO LOGIN (2 OPÇÕES: SENHA OU CÓDIGO RÁPIDO OTP) */}
+              {step === 'identify' && (
+                <div className="splash-card">
+                  <h3 className="step-title">Entrar na sua Conta</h3>
+                  <p className="step-subtitle">
+                    Escolha como deseja acessar usando E-mail, WhatsApp, CPF ou CNPJ.
+                  </p>
 
-              <div className="channel-tabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={channel === 'whatsapp'}
-                  className={`channel-tab ${channel === 'whatsapp' ? 'active' : ''}`}
-                  onClick={() => handleSelectChannel('whatsapp')}
-                >
-                  <i className="fab fa-whatsapp" /> WhatsApp
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={channel === 'email'}
-                  className={`channel-tab ${channel === 'email' ? 'active' : ''}`}
-                  onClick={() => handleSelectChannel('email')}
-                >
-                  <i className="far fa-envelope" /> E-mail
-                </button>
-              </div>
-
-              {channel === 'whatsapp' ? (
-                <div className="input-group">
-                  <label htmlFor="phone-input">Número do WhatsApp (com DDD)</label>
-                  <div className="input-box">
-                    <i className="fab fa-whatsapp" />
-                    <input
-                      id="phone-input"
-                      type="tel"
-                      placeholder="(11) 98765-4321"
-                      maxLength={15}
-                      value={phoneInput}
-                      onChange={handlePhoneChange}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          requestOtpChallenge(false);
-                        }
-                      }}
-                    />
+                  {/* Seletor Principal: 2 Opções de Login */}
+                  <div className="channel-tabs" role="tablist" aria-label="Modo de login">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={loginMode === 'password'}
+                      className={`channel-tab ${loginMode === 'password' ? 'active' : ''}`}
+                      onClick={() => handleSelectLoginMode('password')}
+                    >
+                      <i className="fas fa-lock" /> Com Senha
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={loginMode === 'otp'}
+                      className={`channel-tab ${loginMode === 'otp' ? 'active' : ''}`}
+                      onClick={() => handleSelectLoginMode('otp')}
+                    >
+                      <i className="fas fa-bolt" /> Código Rápido
+                    </button>
                   </div>
-                </div>
-              ) : (
-                <div className="input-group">
-                  <label htmlFor="email-input">E-mail Profissional</label>
-                  <div className="input-box">
-                    <i className="far fa-envelope" />
-                    <input
-                      id="email-input"
-                      type="email"
-                      placeholder="mariana.silva@copilotoobra.com.br"
-                      value={emailInput}
-                      onChange={(e) => {
-                        setEmailInput(e.target.value);
-                        if (identifyError) setIdentifyError(null);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          requestOtpChallenge(false);
-                        }
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
 
-              <div className="input-group">
-                <label htmlFor="name-input">Seu Nome ou Escritório (opcional no 1º acesso)</label>
-                <div className="input-box">
-                  <i className="far fa-user" />
-                  <input
-                    id="name-input"
-                    type="text"
-                    placeholder="Ex: Mariana Silva"
-                    value={nameInput}
-                    onChange={(e) => setNameInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        requestOtpChallenge(false);
-                      }
-                    }}
-                  />
-                </div>
-              </div>
+                  {loginMode === 'password' ? (
+                    <form onSubmit={handleLoginWithPassword}>
+                      <div className="input-group">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label htmlFor="login-identifier" className="!mb-0">
+                            E-mail, WhatsApp, CPF ou CNPJ
+                          </label>
+                          {identifierHint && (
+                            <span className="font-mono text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emeraldDeep border border-emerald-200 inline-flex items-center gap-1">
+                              <i className={identifierHint.icon} />
+                              {identifierHint.label}
+                            </span>
+                          )}
+                        </div>
+                        <div className="input-box">
+                          <i className={identifierHint?.icon || 'fas fa-user-shield'} />
+                          <input
+                            id="login-identifier"
+                            type="text"
+                            autoComplete="username"
+                            placeholder="E-mail, (11) 98765-4321, CPF ou CNPJ"
+                            value={loginIdentifier}
+                            onChange={(e) => {
+                              setLoginIdentifier(e.target.value);
+                              if (identifyError) setIdentifyError(null);
+                            }}
+                          />
+                        </div>
+                      </div>
 
-              {identifyError && (
-                <p className="splash-error-msg" role="alert">
-                  {identifyError}
-                </p>
-              )}
+                      <div className="input-group">
+                        <label htmlFor="login-password">Senha de Acesso</label>
+                        <div className="input-box">
+                          <i className="fas fa-key" />
+                          <input
+                            id="login-password"
+                            type={showLoginPassword ? 'text' : 'password'}
+                            autoComplete="current-password"
+                            placeholder="Digite sua senha"
+                            value={loginPassword}
+                            onChange={(e) => {
+                              setLoginPassword(e.target.value);
+                              if (identifyError) setIdentifyError(null);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowLoginPassword((prev) => !prev)}
+                            aria-label={showLoginPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                            className="text-slate-400 hover:text-emeraldDeep text-xs px-1 cursor-pointer bg-transparent border-0"
+                          >
+                            <i className={`far ${showLoginPassword ? 'fa-eye-slash' : 'fa-eye'}`} />
+                          </button>
+                        </div>
+                      </div>
 
-              <button
-                type="button"
-                className="splash-btn-primary"
-                disabled={submitting}
-                onClick={() => requestOtpChallenge(false)}
-              >
-                {submitting ? (
-                  <>
-                    <i className="fas fa-spinner fa-spin" /> Gerando Código...
-                  </>
-                ) : (
-                  <>
-                    Receber Código de Acesso <i className="fas fa-arrow-right" />
-                  </>
-                )}
-              </button>
+                      {identifyError && (
+                        <p className="splash-error-msg mb-2" role="alert">
+                          {identifyError}
+                        </p>
+                      )}
 
-              <div className="splash-demo-fill-row">
-                <button type="button" className="text-link" onClick={handleUseDemoContact}>
-                  Usar conta demo (Mariana Silva)
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* ETAPA B: VALIDAÇÃO DO CÓDIGO OTP */}
-          {step === 'otp' && (
-            <div className="splash-card">
-              <h3 className="step-title">Confirme seu Código 🔐</h3>
-              <p className="step-subtitle">
-                Enviamos um código de 6 dígitos para <strong>{targetDisplay}</strong>.
-              </p>
-
-              <div className="otp-grid">
-                {otpDigits.map((digit, idx) => (
-                  <input
-                    key={idx}
-                    ref={(el) => {
-                      otpInputRefs.current[idx] = el;
-                    }}
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={1}
-                    aria-label={`Dígito ${idx + 1} do código`}
-                    className="otp-input"
-                    value={digit}
-                    onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
-                    onKeyDown={(e) => handleOtpKeyDown(idx, e)}
-                    onPaste={handleOtpPaste}
-                  />
-                ))}
-              </div>
-
-              <div className="demo-hint">
-                <i className="fas fa-info-circle" style={{ marginTop: 2 }} />
-                <div style={{ flex: 1 }}>
-                  {previewOtpCode ? (
-                    <>
-                      <span>
-                        <strong>Código gerado (Preview):</strong> <code>{previewOtpCode}</code> — digite os 6 dígitos
-                        acima ou{' '}
-                      </span>
-                      <button type="button" className="demo-fill-inline-btn" onClick={fillPreviewOtp}>
-                        preencher automaticamente
+                      <button type="submit" className="splash-btn-primary" disabled={submitting}>
+                        {submitting ? (
+                          <>
+                            <i className="fas fa-spinner fa-spin" /> Autenticando...
+                          </>
+                        ) : (
+                          <>
+                            Entrar na Conta <i className="fas fa-arrow-right" />
+                          </>
+                        )}
                       </button>
-                      <span>.</span>
-                    </>
+                    </form>
                   ) : (
-                    <span>Digite o código de 6 dígitos recebido em {targetDisplay} para validar a entrada.</span>
+                    <>
+                      <div className="channel-tabs !grid-cols-3" role="tablist" aria-label="Canal do código">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={channel === 'whatsapp'}
+                          className={`channel-tab text-[11px] px-1.5 ${channel === 'whatsapp' ? 'active' : ''}`}
+                          onClick={() => handleSelectChannel('whatsapp')}
+                        >
+                          <i className="fab fa-whatsapp" /> WhatsApp
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={channel === 'email'}
+                          className={`channel-tab text-[11px] px-1.5 ${channel === 'email' ? 'active' : ''}`}
+                          onClick={() => handleSelectChannel('email')}
+                        >
+                          <i className="far fa-envelope" /> E-mail
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={channel === 'document'}
+                          className={`channel-tab text-[11px] px-1.5 ${channel === 'document' ? 'active' : ''}`}
+                          onClick={() => handleSelectChannel('document')}
+                        >
+                          <i className="fas fa-id-card" /> CPF/CNPJ
+                        </button>
+                      </div>
+
+                      {channel === 'whatsapp' && (
+                        <div className="input-group">
+                          <label htmlFor="phone-input">Número do WhatsApp (com DDD)</label>
+                          <div className="input-box">
+                            <i className="fab fa-whatsapp" />
+                            <input
+                              id="phone-input"
+                              type="tel"
+                              placeholder="(11) 98765-4321"
+                              maxLength={15}
+                              value={phoneInput}
+                              onChange={handlePhoneChange}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  requestOtpChallenge(false);
+                                }
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {channel === 'email' && (
+                        <div className="input-group">
+                          <label htmlFor="email-input">E-mail Profissional</label>
+                          <div className="input-box">
+                            <i className="far fa-envelope" />
+                            <input
+                              id="email-input"
+                              type="email"
+                              placeholder="mariana.silva@copilotoobra.com.br"
+                              value={emailInput}
+                              onChange={(e) => {
+                                setEmailInput(e.target.value);
+                                if (identifyError) setIdentifyError(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  requestOtpChallenge(false);
+                                }
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {channel === 'document' && (
+                        <div className="input-group">
+                          <label htmlFor="doc-otp-input">CPF ou CNPJ Cadastrado</label>
+                          <div className="input-box">
+                            <i className="fas fa-id-card" />
+                            <input
+                              id="doc-otp-input"
+                              type="text"
+                              inputMode="numeric"
+                              placeholder="000.000.000-00 ou 00.000.000/0001-00"
+                              value={docOtpInput}
+                              onChange={(e) => {
+                                setDocOtpInput(formatCpfCnpjMask(e.target.value));
+                                if (identifyError) setIdentifyError(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  requestOtpChallenge(false);
+                                }
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {identifyError && (
+                        <p className="splash-error-msg mb-2" role="alert">
+                          {identifyError}
+                        </p>
+                      )}
+
+                      <button
+                        type="button"
+                        className="splash-btn-primary"
+                        disabled={submitting}
+                        onClick={() => requestOtpChallenge(false)}
+                      >
+                        {submitting ? (
+                          <>
+                            <i className="fas fa-spinner fa-spin" /> Gerando Código...
+                          </>
+                        ) : (
+                          <>
+                            Receber Código de Acesso <i className="fas fa-arrow-right" />
+                          </>
+                        )}
+                      </button>
+                    </>
                   )}
+
+                  {/* BOTÃO DESTAQUE PARA TELA DE CADASTRO */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthView('register');
+                      setIdentifyError(null);
+                    }}
+                    className="w-full mt-2.5 py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-tealDeep text-white text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+                  >
+                    <i className="fas fa-user-plus text-emerald-400" />
+                    <span>Criar Nova Conta (Cadastro Completo)</span>
+                  </button>
+
+                  <div className="splash-demo-fill-row">
+                    <button type="button" className="text-link" onClick={handleUseDemoContact}>
+                      Preencher conta demo (Mariana Silva)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ETAPA B: VALIDAÇÃO DO CÓDIGO OTP */}
+              {step === 'otp' && (
+                <div className="splash-card">
+                  <h3 className="step-title">Confirme seu Código 🔐</h3>
+                  <p className="step-subtitle">
+                    Enviamos um código de 6 dígitos para <strong>{targetDisplay}</strong>.
+                  </p>
+
+                  <div className="otp-grid">
+                    {otpDigits.map((digit, idx) => (
+                      <input
+                        key={idx}
+                        ref={(el) => {
+                          otpInputRefs.current[idx] = el;
+                        }}
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={1}
+                        aria-label={`Dígito ${idx + 1} do código`}
+                        className="otp-input"
+                        value={digit}
+                        onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
+                        onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                        onPaste={handleOtpPaste}
+                      />
+                    ))}
+                  </div>
+
+                  <div className="demo-hint">
+                    <i className="fas fa-info-circle mt-0.5" />
+                    <div className="flex-1">
+                      {previewOtpCode ? (
+                        <>
+                          <span>
+                            <strong>Código gerado (Preview):</strong> <code>{previewOtpCode}</code> — digite os 6
+                            dígitos acima ou{' '}
+                          </span>
+                          <button type="button" className="demo-fill-inline-btn" onClick={fillPreviewOtp}>
+                            preencher automaticamente
+                          </button>
+                          <span>.</span>
+                        </>
+                      ) : (
+                        <span>Digite o código de 6 dígitos recebido em {targetDisplay} para validar.</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {resendInfo && <p className="splash-info-msg mb-2">{resendInfo}</p>}
+
+                  {otpError && (
+                    <p className="splash-error-msg mb-2" role="alert">
+                      {otpError}
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    className="splash-btn-primary"
+                    disabled={submitting}
+                    onClick={verifyOtpAndEnter}
+                  >
+                    {submitting ? (
+                      <>
+                        <i className="fas fa-spinner fa-spin" /> Validando Acesso...
+                      </>
+                    ) : (
+                      <>
+                        Validar e Entrar no Painel <i className="fas fa-check-circle" />
+                      </>
+                    )}
+                  </button>
+
+                  <div className="link-row">
+                    <button
+                      type="button"
+                      className="text-link"
+                      onClick={() => {
+                        setOtpError(null);
+                        setResendInfo(null);
+                        setStep('identify');
+                      }}
+                    >
+                      ← Alterar contato
+                    </button>
+                    <button
+                      type="button"
+                      className="text-link"
+                      disabled={submitting}
+                      onClick={() => requestOtpChallenge(true)}
+                    >
+                      Reenviar código
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ETAPA C: SESSÃO ATIVA / CADASTRO CONCLUÍDO */}
+              {step === 'success' && verifiedSession && (
+                <div className="splash-card text-center">
+                  <div className="splash-success-icon">
+                    <i className="fas fa-check" />
+                  </div>
+                  <h3 className="step-title">
+                    {verifiedSession.isNewUser ? 'Cadastro Concluído!' : 'Acesso Liberado!'}
+                  </h3>
+                  <p className="step-subtitle">
+                    Olá, <strong>{verifiedSession.user.name}</strong>! Seu ambiente no segmento{' '}
+                    <strong>{getNicheById(verifiedSession.user.niche_id).title}</strong> já está ativo.
+                  </p>
+                  <button
+                    type="button"
+                    className="splash-btn-primary"
+                    onClick={() => onAuthenticated(verifiedSession)}
+                  >
+                    Abrir Painel Executivo <i className="fas fa-arrow-right" />
+                  </button>
+                </div>
+              )}
+
+              {/* PILARES DO APP */}
+              <div className="trust-list">
+                <div className="trust-item">
+                  <div className="trust-icon bg-emerald-50 text-emeraldDeep">
+                    <i className="fas fa-microscope" />
+                  </div>
+                  <div>
+                    <h4>Perícia PIX, CNPJ/CPF &amp; Anti-Edição</h4>
+                    <p>Detecta PIX agendado, nota duplicada, PDF editado e sobrepreço</p>
+                  </div>
+                </div>
+                <div className="trust-item">
+                  <div className="trust-icon bg-sky-50 text-sky-600">
+                    <i className="fas fa-file-invoice-dollar" />
+                  </div>
+                  <div>
+                    <h4>Prestação de Contas Pronta</h4>
+                    <p>Relatórios organizados por nicho para clientes, conselhos e Justiça</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <p className="lgpd-note">
+              Ao continuar, você concorda com o tratamento seguro dos comprovantes conforme a LGPD.
+            </p>
+          </>
+        ) : (
+          /* ================= TELA DE CADASTRO COMPLETA ================= */
+          <form onSubmit={handleSubmitRegistration} className="space-y-3 pb-6">
+            {/* 1. FOTO + DADOS BÁSICOS + SENHA */}
+            <div className="fintech-card p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-display font-bold text-sm text-slate-900">
+                    1. Seus Dados, Foto &amp; Senha
+                  </h3>
+                  <p className="text-[10.5px] text-slate-500">
+                    Todos os campos identificam seus relatórios auditados
+                  </p>
+                </div>
+                <span className="font-mono text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emeraldDeep border border-emerald-200">
+                  Obrigatório
+                </span>
+              </div>
+
+              {/* Upload de Foto */}
+              <div className="relative space-y-1.5">
+                <input
+                  id="reg-photo-input"
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  onChange={handleRegPhotoChange}
+                />
+                <div className="flex items-center gap-3 p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <label
+                    htmlFor="reg-photo-input"
+                    className="w-16 h-16 rounded-2xl bg-white border-2 border-dashed border-emeraldDeep/60 flex items-center justify-center overflow-hidden relative shrink-0 cursor-pointer hover:border-emeraldDeep transition"
+                  >
+                    {regPhotoLoading ? (
+                      <i className="fas fa-spinner fa-spin text-emeraldDeep text-lg" />
+                    ) : regAvatarUrl ? (
+                      <img src={regAvatarUrl} alt="Foto do usuário" className="w-full h-full object-cover" />
+                    ) : (
+                      <div className="text-center text-emeraldDeep">
+                        <i className="fas fa-camera text-lg block" />
+                        <span className="text-[8.5px] font-bold">Foto</span>
+                      </div>
+                    )}
+                  </label>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold text-slate-800">
+                      {regPhotoLoading
+                        ? 'Processando foto...'
+                        : regAvatarUrl
+                        ? 'Foto selecionada ✓'
+                        : 'Enviar Foto de Perfil *'}
+                    </div>
+                    <p className="text-[10px] text-slate-500 leading-snug mt-0.5">
+                      Salva na nuvem Cloudflare R2. Aceita qualquer foto JPG, PNG ou WEBP.
+                    </p>
+                    <div className="mt-1.5 flex items-center gap-3 flex-wrap">
+                      <label
+                        htmlFor="reg-photo-input"
+                        className="text-[10.5px] font-bold text-emeraldDeep underline cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <i className="fas fa-upload text-[9.5px]" />
+                        {regAvatarUrl ? 'Alterar foto' : 'Escolher imagem do dispositivo'}
+                      </label>
+                      {regAvatarUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegAvatarUrl('');
+                            setRegPhotoError(null);
+                          }}
+                          className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Remover
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                {regPhotoError && (
+                  <p className="text-[11px] font-semibold text-rose-600 flex items-center gap-1.5 px-1">
+                    <i className="fas fa-circle-exclamation shrink-0" />
+                    <span>{regPhotoError}</span>
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[10.5px] font-bold text-slate-700 mb-1">
+                  Nome Completo *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Dr. Ricardo Almeida"
+                  value={regName}
+                  onChange={(e) => {
+                    setRegName(e.target.value);
+                    if (regError) setRegError(null);
+                  }}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10.5px] font-bold text-slate-700 mb-1">
+                  Empresa / Escritório / Entidade *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Clínica Vida Saúde ou Construtora Alfa"
+                  value={regOrgName}
+                  onChange={(e) => {
+                    setRegOrgName(e.target.value);
+                    if (regError) setRegError(null);
+                  }}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand focus:bg-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10.5px] font-bold text-slate-700 mb-1">
+                    CPF ou CNPJ *{' '}
+                    <span className="font-mono text-[9px] text-emeraldDeep">
+                      {docDigitsCount === 11
+                        ? '(CPF)'
+                        : docDigitsCount === 14
+                        ? '(CNPJ)'
+                        : ''}
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    placeholder="000.000.000-00 ou CNPJ"
+                    value={regDocument}
+                    onChange={(e) => {
+                      setRegDocument(formatCpfCnpjMask(e.target.value));
+                      if (regError) setRegError(null);
+                    }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand focus:bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10.5px] font-bold text-slate-700 mb-1">
+                    Data de Nascimento *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    max={new Date().toISOString().split('T')[0]}
+                    value={regBirthDate}
+                    onChange={(e) => {
+                      setRegBirthDate(e.target.value);
+                      if (regError) setRegError(null);
+                    }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand focus:bg-white"
+                  />
                 </div>
               </div>
 
-              {resendInfo && <p className="splash-info-msg">{resendInfo}</p>}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10.5px] font-bold text-slate-700 mb-1">
+                    WhatsApp (com DDD) *
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    placeholder="(11) 98765-4321"
+                    maxLength={15}
+                    value={regPhone}
+                    onChange={(e) => {
+                      setRegPhone(formatPhoneMask(e.target.value));
+                      if (regError) setRegError(null);
+                    }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand focus:bg-white"
+                  />
+                </div>
 
-              {otpError && (
-                <p className="splash-error-msg" role="alert">
-                  {otpError}
+                <div>
+                  <label className="block text-[10.5px] font-bold text-slate-700 mb-1">
+                    E-mail Profissional *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="contato@empresa.com.br"
+                    value={regEmail}
+                    onChange={(e) => {
+                      setRegEmail(e.target.value);
+                      if (regError) setRegError(null);
+                    }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand focus:bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Senha e Redigitar Senha */}
+              <div className="pt-1.5 border-t border-slate-100 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10.5px] font-bold text-slate-800 flex items-center gap-1.5">
+                    <i className="fas fa-lock text-emeraldDeep" /> Senha de Acesso *
+                  </span>
+                  <span className="text-[9.5px] font-mono text-slate-500">Mín. 6 caracteres</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label htmlFor="reg-password" className="block text-[10.5px] font-bold text-slate-700 mb-1">
+                      Senha *
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="reg-password"
+                        type={showRegPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        placeholder="Crie sua senha"
+                        value={regPassword}
+                        onChange={(e) => {
+                          setRegPassword(e.target.value);
+                          if (regError) setRegError(null);
+                        }}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-3 pr-8 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand focus:bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRegPassword((p) => !p)}
+                        aria-label={showRegPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emeraldDeep text-xs cursor-pointer bg-transparent border-0"
+                      >
+                        <i className={`far ${showRegPassword ? 'fa-eye-slash' : 'fa-eye'}`} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="reg-confirm-password"
+                      className="block text-[10.5px] font-bold text-slate-700 mb-1"
+                    >
+                      Redigitar Senha *
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="reg-confirm-password"
+                        type={showRegConfirmPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        placeholder="Repita a senha"
+                        value={regConfirmPassword}
+                        onChange={(e) => {
+                          setRegConfirmPassword(e.target.value);
+                          if (regError) setRegError(null);
+                        }}
+                        className={`w-full bg-slate-50 border rounded-xl pl-3 pr-8 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:bg-white ${
+                          passwordsMismatch
+                            ? 'border-rose-400 focus:border-rose-500'
+                            : passwordsMatch
+                            ? 'border-emeraldDeep focus:border-emeraldDeep'
+                            : 'border-slate-200 focus:border-emeraldBrand'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRegConfirmPassword((p) => !p)}
+                        aria-label={showRegConfirmPassword ? 'Ocultar confirmação' : 'Mostrar confirmação'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emeraldDeep text-xs cursor-pointer bg-transparent border-0"
+                      >
+                        <i className={`far ${showRegConfirmPassword ? 'fa-eye-slash' : 'fa-eye'}`} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {passwordsMismatch && (
+                  <p className="text-[10.5px] font-semibold text-rose-600 flex items-center gap-1">
+                    <i className="fas fa-circle-exclamation" /> As senhas digitadas não conferem.
+                  </p>
+                )}
+                {passwordsMatch && (
+                  <p className="text-[10.5px] font-semibold text-emeraldDeep flex items-center gap-1">
+                    <i className="fas fa-circle-check" /> As senhas conferem ✓
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* 2. ESCOLHA ÚNICA DE NICHO / SEGMENTO DE TRABALHO */}
+            <div className="fintech-card p-4 space-y-2.5">
+              <div>
+                <h3 className="font-display font-bold text-sm text-slate-900">
+                  2. Segmento do seu Trabalho *
+                </h3>
+                <p className="text-[10.5px] text-slate-500">
+                  Escolha apenas <strong>1 nicho principal</strong> para calibrar o motor forense e os
+                  relatórios:
                 </p>
-              )}
+              </div>
 
+              <div className="space-y-2">
+                {NICHES_CATALOG.map((niche) => {
+                  const isSelected = selectedNicheId === niche.id;
+                  return (
+                    <button
+                      key={niche.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => {
+                        setSelectedNicheId(niche.id);
+                        setRegError(null);
+                      }}
+                      className={`w-full text-left p-3 rounded-2xl border transition cursor-pointer ${
+                        isSelected
+                          ? 'bg-emerald-50/80 border-emeraldDeep ring-2 ring-emeraldBrand/30'
+                          : 'bg-slate-50/80 hover:bg-slate-100 border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-base shrink-0">{niche.emoji}</span>
+                          <span className="font-display font-bold text-xs text-slate-900 leading-tight">
+                            {niche.title}
+                          </span>
+                        </div>
+                        <span
+                          className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border text-[10px] ${
+                            isSelected
+                              ? 'bg-emeraldDeep border-emeraldDeep text-white'
+                              : 'bg-white border-slate-300 text-transparent'
+                          }`}
+                        >
+                          <i className="fas fa-check" />
+                        </span>
+                      </div>
+                      <p className="text-[10.5px] text-slate-600 leading-snug mt-1">
+                        {niche.description}
+                      </p>
+                      {niche.requiresOfficialDoc && (
+                        <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 font-mono text-[9.5px] font-bold text-slate-700">
+                          <i className="fas fa-id-card text-emeraldDeep" />
+                          Exige documento oficial: {niche.officialDocLabel}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3. DOCUMENTO OFICIAL DO NICHO SELECIONADO */}
+            <div className="fintech-card p-4 space-y-2 border-emerald-200/80 bg-gradient-to-b from-white to-emerald-50/30">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-slateDark text-emerald-400 flex items-center justify-center text-xs shrink-0">
+                    <i className="fas fa-id-card" />
+                  </div>
+                  <div>
+                    <h3 className="font-display font-bold text-xs text-slate-900">
+                      3. Documento Oficial ({selectedNiche.shortTitle})
+                    </h3>
+                    <p className="text-[10px] text-slate-500">
+                      {selectedNiche.requiresOfficialDoc
+                        ? 'Obrigatório para emissão de laudos neste segmento'
+                        : 'Opcional para o segmento selecionado'}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`font-mono text-[9px] font-bold px-2 py-0.5 rounded-full ${
+                    selectedNiche.requiresOfficialDoc
+                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {selectedNiche.requiresOfficialDoc ? 'Obrigatório' : 'Opcional'}
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-[10.5px] font-bold text-slate-700 mb-1">
+                  {selectedNiche.officialDocLabel}{' '}
+                  {selectedNiche.requiresOfficialDoc ? '*' : ''}
+                </label>
+                <input
+                  type="text"
+                  required={selectedNiche.requiresOfficialDoc}
+                  placeholder={selectedNiche.officialDocPlaceholder}
+                  value={regOfficialDoc}
+                  onChange={(e) => setRegOfficialDoc(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand"
+                />
+              </div>
+            </div>
+
+            {regError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+                <i className="fas fa-circle-exclamation text-rose-600 shrink-0" />
+                <span>{regError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={regSubmitting}
+              className="splash-btn-primary"
+            >
+              {regSubmitting ? (
+                <>
+                  <i className="fas fa-spinner fa-spin" /> Criando Conta no Banco...
+                </>
+              ) : (
+                <>
+                  <i className="fas fa-check-circle" /> Concluir Cadastro &amp; Acessar App
+                </>
+              )}
+            </button>
+
+            <div className="text-center pt-1">
               <button
                 type="button"
-                className="splash-btn-primary"
-                disabled={submitting}
-                onClick={verifyOtpAndEnter}
+                onClick={() => {
+                  setAuthView('login');
+                  setRegError(null);
+                }}
+                className="text-link"
               >
-                {submitting ? (
-                  <>
-                    <i className="fas fa-spinner fa-spin" /> Validando Acesso...
-                  </>
-                ) : (
-                  <>
-                    Validar e Entrar no Painel <i className="fas fa-check-circle" />
-                  </>
-                )}
-              </button>
-
-              <div className="link-row">
-                <button type="button" className="text-link" onClick={handleBackToIdentify}>
-                  ← Alterar contato
-                </button>
-                <button
-                  type="button"
-                  className="text-link"
-                  disabled={submitting}
-                  onClick={() => requestOtpChallenge(true)}
-                >
-                  Reenviar código
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* ETAPA C: SESSÃO ATIVA */}
-          {step === 'success' && verifiedSession && (
-            <div className="splash-card" style={{ textAlign: 'center' }}>
-              <div className="splash-success-icon">
-                <i className="fas fa-check" />
-              </div>
-              <h3 className="step-title">Acesso Liberado!</h3>
-              <p className="step-subtitle">
-                Olá, {verifiedSession.user.name}! Seu vínculo com {verifiedSession.contactDisplay || targetDisplay} está
-                ativo. Redirecionando para o painel...
-              </p>
-              <button type="button" className="splash-btn-primary" onClick={handleEnterDashboard}>
-                Abrir Início (Dashboard) <i className="fas fa-home" />
+                Já tem cadastro? Voltar para o Login
               </button>
             </div>
-          )}
-
-          {/* PILARES DO APP */}
-          <div className="trust-list">
-            <div className="trust-item">
-              <div className="trust-icon" style={{ background: 'var(--green-light)', color: 'var(--green)' }}>
-                <i className="fas fa-search-dollar" />
-              </div>
-              <div>
-                <h4>Auditoria Forense Automática</h4>
-                <p>Detecta PIX agendado, nota duplicada e CNPJ inapto</p>
-              </div>
-            </div>
-            <div className="trust-item">
-              <div className="trust-icon" style={{ background: 'var(--blue-light)', color: 'var(--blue)' }}>
-                <i className="fas fa-file-invoice" />
-              </div>
-              <div>
-                <h4>Prestação de Contas Pronta</h4>
-                <p>Relatórios organizados por obra para enviar ao cliente</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <p className="lgpd-note">
-          Ao continuar, você concorda com o tratamento seguro dos comprovantes conforme a LGPD. Nenhum dado é
-          compartilhado sem sua autorização.
-        </p>
+          </form>
+        )}
       </main>
     </>
   );

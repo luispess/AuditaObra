@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
 import { db } from '../config/database.ts';
+import { saveExportArchive } from '../config/storage.ts';
 import {
   generateAssistantDraft,
   transcribeAudioCommand,
@@ -262,7 +263,7 @@ export function getAssistantHistory(req: Request, res: Response): void {
   });
 }
 
-export function exportAssistantDocument(req: Request, res: Response): void {
+export async function exportAssistantDocument(req: Request, res: Response): Promise<void> {
   const { projectName = 'Obra', recipientName = 'Cliente', bodyText = '' } = req.body as {
     projectName?: string;
     recipientName?: string;
@@ -298,6 +299,13 @@ export function exportAssistantDocument(req: Request, res: Response): void {
   <div class="foot">Gerado por ${req.currentUser!.name} • Operação Auditada IA</div>
 </body>
 </html>`;
+
+  await saveExportArchive(
+    req.currentUser!.id,
+    'documento_copiloto_ia.html',
+    Buffer.from(html, 'utf-8'),
+    'text/html; charset=utf-8'
+  );
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="documento_copiloto_ia.html"');

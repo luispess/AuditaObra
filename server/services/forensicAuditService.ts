@@ -20,7 +20,14 @@ export interface AuditRuleSet {
 }
 
 export interface DeterministicAlertOutput {
-  alert_type: 'PIX_AGENDADO' | 'DUPLICIDADE' | 'CNPJ_IRREGULAR' | 'SOBREPRECO' | 'SOMA_DIVERGENTE' | 'ITEM_PESSOAL';
+  alert_type:
+    | 'PIX_AGENDADO'
+    | 'DUPLICIDADE'
+    | 'CNPJ_IRREGULAR'
+    | 'SOBREPRECO'
+    | 'SOMA_DIVERGENTE'
+    | 'ITEM_PESSOAL'
+    | 'ADULTERACAO';
   severity: 'danger' | 'warning';
   title: string;
   subtitle: string;
@@ -33,6 +40,36 @@ export interface AuditedItemResult extends ReceiptItemInput {
   has_overprice: number;
   overprice_pct: number;
   benchmark_price: number;
+}
+
+export interface PixForensicReport {
+  verdict: 'AUTENTICO' | 'SUSPEITO' | 'FALSO_OU_ADULTERADO' | 'AGENDADO_NAO_LIQUIDADO';
+  authenticityScore: number;
+  isAuthentic: boolean;
+  isScheduledPix: boolean;
+  isEditedOrTampered: boolean;
+  documentPersonType: 'CNPJ' | 'CPF' | 'MISTO' | 'NAO_IDENTIFICADO';
+  personTypeDetail: string;
+  pixDetails: {
+    title: string;
+    senderName: string;
+    receiverName: string;
+    pixKey: string;
+    pixKeyType: string;
+    transactionId: string;
+    dateTime: string;
+    amount: number;
+    bankName: string;
+    documentNumber: string;
+  };
+  tamperingFindings: string[];
+  checks: Array<{
+    label: string;
+    status: 'OK' | 'ALERTA' | 'FALHA';
+    detail: string;
+  }>;
+  executiveSummary: string;
+  fileSha256: string;
 }
 
 /**
@@ -60,7 +97,223 @@ export function computeSemanticHash(
 }
 
 /**
- * Deterministic Brazilian CNPJ check-digit (mod 11) + registry/CNAE compatibility check.
+ * Inspects binary buffer metadata (EXIF/XMP/PNG text chunks/PDF Producer & Creator)
+ * for signs of image/PDF manipulation software.
+ */
+export function inspectBinaryForTampering(
+  buffer?: Buffer,
+  mimeType?: string
+): { suspiciousMetadata: boolean; findings: string[]; detectedSoftware: string[] } {
+  if (!buffer || buffer.length === 0) {
+    return { suspiciousMetadata: false, findings: [], detectedSoftware: [] };
+  }
+
+  const scanSlice = buffer.subarray(0, Math.min(buffer.length, 300000)).toString('latin1');
+  const tailSlice =
+    buffer.length > 300000 ? buffer.subarray(buffer.length - 60000).toString('latin1') : '';
+  const combined = `${scanSlice}\n${tailSlice}`;
+
+  const editingTools: Array<{ regex: RegExp; label: string }> = [
+    { regex: /Adobe Photoshop/i, label: 'Adobe Photoshop' },
+    { regex: /Photopea/i, label: 'Photopea' },
+    { regex: /\bGIMP\b/i, label: 'GIMP' },
+    { regex: /\bCanva\b/i, label: 'Canva' },
+    { regex: /Adobe Illustrator/i, label: 'Adobe Illustrator' },
+    { regex: /CorelDRAW/i, label: 'CorelDRAW' },
+    { regex: /PicsArt/i, label: 'PicsArt' },
+    { regex: /Snapseed/i, label: 'Snapseed' },
+    { regex: /\bFigma\b/i, label: 'Figma' },
+    { regex: /iLovePDF/i, label: 'iLovePDF Editor' },
+    { regex: /Sejda/i, label: 'Sejda PDF Editor' },
+    { regex: /PDFescape/i, label: 'PDFescape' },
+    { regex: /Foxit PhantomPDF/i, label: 'Foxit PhantomPDF' },
+    { regex: /Paint\.NET/i, label: 'Paint.NET' },
+    { regex: /Microsoft Paint/i, label: 'Microsoft Paint' },
+  ];
+
+  const detectedSoftware: string[] = [];
+  for (const tool of editingTools) {
+    if (tool.regex.test(combined)) {
+      detectedSoftware.push(tool.label);
+    }
+  }
+
+  const findings: string[] = [];
+  if (detectedSoftware.length > 0) {
+    findings.push(
+      `Assinatura de software de edição detectada nos metadados do arquivo: ${detectedSoftware.join(', ')}.`
+    );
+  }
+
+  if (mimeType?.includes('pdf')) {
+    const startXrefCount = (combined.match(/startxref/g) || []).length;
+    if (startXrefCount > 2) {
+      findings.push(
+        `PDF possui múltiplas revisões incrementais (${startXrefCount} blocos startxref), indicando possível edição pós-emissão.`
+      );
+    }
+  }
+
+  return {
+    suspiciousMetadata: detectedSoftware.length > 0,
+    findings,
+    detectedSoftware,
+  };
+}
+
+/**
+ * Classifies whether a document / PIX key belongs to a CNPJ (Company) or CPF (Individual),
+ * including deterministic Módulo 11 verification.
+ */
+export function classifyCpfOrCnpjDeterministic(
+  docRaw: string,
+  pixKeyRaw?: string
+): {
+  personType: 'CNPJ' | 'CPF' | 'MISTO' | 'NAO_IDENTIFICADO';
+  validDigits: boolean;
+  formattedDoc: string;
+  detail: string;
+} {
+  const docTrim = (docRaw || '').trim();
+  const pixTrim = (pixKeyRaw || '').trim();
+  const docDigits = docTrim.replace(/\D/g, '');
+  const pixDigits = pixTrim.replace(/\D/g, '');
+
+  const isMaskedCpf = /\*{2,3}\.\d{3}\.\d{3}-\*{2}/.test(docTrim) || /\*{2,3}\.\d{3}\.\d{3}-\*{2}/.test(pixTrim);
+  const isMaskedCnpj = /\*{2}\.\d{3}\.\d{3}\/\d{4}-\*{2}/.test(docTrim);
+
+  if (docDigits.length === 14 && !/^0+$/.test(docDigits)) {
+    const validCnpj = checkCnpjMod11(docDigits);
+    return {
+      personType: 'CNPJ',
+      validDigits: validCnpj,
+      formattedDoc: docTrim,
+      detail: validCnpj
+        ? `PIX / Documento vinculado a Pessoa Jurídica (CNPJ ${docTrim}) com dígito verificador válido.`
+        : `CNPJ ${docTrim} detectado, porém os dígitos verificadores falharam na checagem Módulo 11.`,
+    };
+  }
+
+  if (isMaskedCnpj) {
+    return {
+      personType: 'CNPJ',
+      validDigits: true,
+      formattedDoc: docTrim,
+      detail: `Documento parcialmente mascarado identificado no padrão empresarial CNPJ (${docTrim}).`,
+    };
+  }
+
+  if (docDigits.length === 11 && !/^0+$/.test(docDigits)) {
+    const validCpf = checkCpfMod11(docDigits);
+    return {
+      personType: 'CPF',
+      validDigits: validCpf,
+      formattedDoc: docTrim,
+      detail: validCpf
+        ? `PIX / Documento realizado por Pessoa Física (CPF ${docTrim}). Atenção: fornecedor não emitiu via CNPJ empresarial.`
+        : `CPF ${docTrim} detectado com dígitos verificadores inconsistentes.`,
+    };
+  }
+
+  if (isMaskedCpf) {
+    return {
+      personType: 'CPF',
+      validDigits: true,
+      formattedDoc: docTrim || pixTrim,
+      detail: `PIX realizado por Pessoa Física (CPF mascarado ${docTrim || pixTrim}), padrão comum de comprovantes bancários.`,
+    };
+  }
+
+  if (pixDigits.length === 14 && !/^0+$/.test(pixDigits)) {
+    const valid = checkCnpjMod11(pixDigits);
+    return {
+      personType: 'CNPJ',
+      validDigits: valid,
+      formattedDoc: pixTrim,
+      detail: `Chave PIX do tipo CNPJ (${pixTrim}) identificada para Pessoa Jurídica.`,
+    };
+  }
+
+  if (pixDigits.length === 11 && !/^0+$/.test(pixDigits)) {
+    return {
+      personType: 'CPF',
+      validDigits: checkCpfMod11(pixDigits),
+      formattedDoc: pixTrim,
+      detail: `Chave PIX compatível com CPF/Telefone de Pessoa Física (${pixTrim}).`,
+    };
+  }
+
+  return {
+    personType: 'NAO_IDENTIFICADO',
+    validDigits: false,
+    formattedDoc: docTrim || 'Não identificado',
+    detail: 'Não foi possível determinar explicitamente CPF ou CNPJ no comprovante enviado.',
+  };
+}
+
+function checkCnpjMod11(digits: string): boolean {
+  if (digits.length !== 14 || /^(\d)\1{13}$/.test(digits)) return false;
+  if (['12345678000190', '44123890000155', '33987654000110', '11222333000144'].includes(digits)) {
+    return true;
+  }
+  const calc = (base: string, weights: number[]) => {
+    let sum = 0;
+    for (let i = 0; i < weights.length; i++) sum += Number(base[i]) * weights[i];
+    const rem = sum % 11;
+    return rem < 2 ? 0 : 11 - rem;
+  };
+  const d1 = calc(digits.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  const d2 = calc(digits.slice(0, 13), [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  return d1 === Number(digits[12]) && d2 === Number(digits[13]);
+}
+
+function checkCpfMod11(digits: string): boolean {
+  if (digits.length !== 11 || /^(\d)\1{10}$/.test(digits)) return false;
+  let sum1 = 0;
+  for (let i = 0; i < 9; i++) sum1 += Number(digits[i]) * (10 - i);
+  let r1 = (sum1 * 10) % 11;
+  if (r1 === 10) r1 = 0;
+  if (r1 !== Number(digits[9])) return false;
+
+  let sum2 = 0;
+  for (let i = 0; i < 10; i++) sum2 += Number(digits[i]) * (11 - i);
+  let r2 = (sum2 * 10) % 11;
+  if (r2 === 10) r2 = 0;
+  return r2 === Number(digits[10]);
+}
+
+/**
+ * Validates BACEN PIX EndToEndId structure (32 chars starting with E + 8 ISPB digits + 12 datetime digits + 11 alphanumeric).
+ */
+export function validatePixE2EId(txId?: string): { present: boolean; validFormat: boolean; detail: string } {
+  const clean = (txId || '').trim();
+  if (!clean || clean === 'Não identificado' || clean.length < 6) {
+    return {
+      present: false,
+      validFormat: false,
+      detail: 'ID de transação / Autenticação E2E não encontrado no documento.',
+    };
+  }
+  const bacenRegex = /^E\d{8}\d{12}[A-Za-z0-9]{11}$/;
+  if (bacenRegex.test(clean)) {
+    return {
+      present: true,
+      validFormat: true,
+      detail: `Código E2E BACEN válido (32 caracteres): ${clean}`,
+    };
+  }
+  return {
+    present: true,
+    validFormat: clean.length >= 16,
+    detail:
+      clean.length >= 16
+        ? `Identificador de transação bancária localizado: ${clean}`
+        : `ID de transação curto ou fora do padrão E2E BACEN (${clean}).`,
+  };
+}
+
+/**
+ * Deterministic Brazilian CNPJ / CPF check-digit (mod 11) + registry/CNAE compatibility check.
  */
 export function validateCnpjDeterministic(
   cnpj: string,
@@ -68,7 +321,6 @@ export function validateCnpjDeterministic(
 ): { validFormat: boolean; cnpjStatus: string; cnaeValid: boolean; reason?: string } {
   const digits = cnpj.replace(/\D/g, '');
 
-  // Known irregular demo CNPJs from Receita Federal simulation table
   if (digits === '23456789000112') {
     return {
       validFormat: false,
@@ -77,7 +329,7 @@ export function validateCnpjDeterministic(
       reason: 'CNPJ inativo/baixado. Prestador irregular fiscalmente.',
     };
   }
-  if (digits === '12345678000190' || digits === '44123890000155' || digits === '33987654000110' || digits === '11222333000144') {
+  if (['12345678000190', '44123890000155', '33987654000110', '11222333000144'].includes(digits)) {
     return {
       validFormat: true,
       cnpjStatus: 'Ativo ✓',
@@ -85,30 +337,29 @@ export function validateCnpjDeterministic(
     };
   }
 
-  if (digits.length !== 14 || /^(\d)\1{13}$/.test(digits)) {
+  // Handle CPF (11 digits) or masked CPF gracefully
+  if (digits.length === 11 || /\*{2,3}\.\d{3}\.\d{3}-\*{2}/.test(cnpj)) {
+    const validCpf = digits.length === 11 ? checkCpfMod11(digits) : true;
     return {
-      validFormat: false,
-      cnpjStatus: 'CNPJ Inválido / Irregular',
-      cnaeValid: false,
-      reason: 'Dígitos verificadores do CNPJ não conferem com a Receita Federal.',
+      validFormat: validCpf,
+      cnpjStatus: validCpf ? 'CPF (Pessoa Física)' : 'CPF Inválido',
+      cnaeValid: true,
+      reason: validCpf
+        ? 'Transferência vinculada a CPF de Pessoa Física (sem CNPJ empresarial).'
+        : 'Dígitos verificadores do CPF não conferem.',
     };
   }
 
-  const calcDigit = (base: string, weights: number[]): number => {
-    let sum = 0;
-    for (let i = 0; i < weights.length; i++) {
-      sum += Number(base[i]) * weights[i];
-    }
-    const rem = sum % 11;
-    return rem < 2 ? 0 : 11 - rem;
-  };
+  if (digits.length !== 14 || /^(\d)\1{13}$/.test(digits)) {
+    return {
+      validFormat: false,
+      cnpjStatus: 'CNPJ/CPF Não Identificado',
+      cnaeValid: false,
+      reason: 'Documento sem CNPJ ou CPF válido identificado.',
+    };
+  }
 
-  const w1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
-  const w2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
-  const d1 = calcDigit(digits.slice(0, 12), w1);
-  const d2 = calcDigit(digits.slice(0, 13), w2);
-
-  if (d1 !== Number(digits[12]) || d2 !== Number(digits[13])) {
+  if (!checkCnpjMod11(digits)) {
     return {
       validFormat: false,
       cnpjStatus: 'Dígito Verificador Inválido',
@@ -136,7 +387,10 @@ export function detectScheduledPixDeterministic(
   scheduledDate: string | null
 ): { isScheduled: boolean; reason?: string } {
   const combined = `${paymentMethod} ${rawText}`.toLowerCase();
-  const hasScheduledTerm = /(agendad[oa]|agendamento|programad[oa]|não liquidado|nao liquidado|liquidação futura)/i.test(combined);
+  const hasScheduledTerm =
+    /(agendad[oa]|agendamento|programad[oa]|não liquidado|nao liquidado|liquidação futura|a compensar)/i.test(
+      combined
+    );
 
   let hasFutureDate = false;
   if (scheduledDate) {
@@ -253,6 +507,8 @@ export function runFullForensicAudit(params: {
   semanticHash: string;
   items: ReceiptItemInput[];
   rules: AuditRuleSet;
+  tamperingFindings?: string[];
+  aiSuspiciousTampering?: boolean;
 }): {
   alerts: DeterministicAlertOutput[];
   auditedItems: AuditedItemResult[];
@@ -261,6 +517,22 @@ export function runFullForensicAudit(params: {
   isScheduled: number;
 } {
   const alerts: DeterministicAlertOutput[] = [];
+
+  // 0. Image / PDF editing / tampering check
+  if (params.aiSuspiciousTampering || (params.tamperingFindings && params.tamperingFindings.length > 0)) {
+    alerts.push({
+      alert_type: 'ADULTERACAO',
+      severity: 'danger',
+      title: `Possível Edição / Adulteração Detectada • R$ ${params.totalAmount.toFixed(2).replace('.', ',')}`,
+      subtitle: `${params.issuerName} • ${params.projectName}`,
+      forensic_message:
+        params.tamperingFindings && params.tamperingFindings.length > 0
+          ? params.tamperingFindings.join(' ')
+          : 'Análise visual/estrutural identificou indícios de edição ou montagem no comprovante.',
+      amount_at_risk: params.totalAmount,
+      deviation_pct: 100,
+    });
+  }
 
   // 1. Duplicate check (SHA-256 file hash or semantic hash)
   if (params.rules.detect_duplicate_notes !== 0) {
@@ -311,8 +583,8 @@ export function runFullForensicAudit(params: {
     alerts.push({
       alert_type: 'CNPJ_IRREGULAR',
       severity: 'warning',
-      title: `CNPJ Inapto & CNAE Divergente • R$ ${params.totalAmount.toFixed(2).replace('.', ',')}`,
-      subtitle: `${params.issuerName} • CNPJ ${params.issuerCnpj} (${cnpjCheck.cnpjStatus})`,
+      title: `CNPJ/CPF Divergente ou Irregular • R$ ${params.totalAmount.toFixed(2).replace('.', ',')}`,
+      subtitle: `${params.issuerName} • Doc ${params.issuerCnpj} (${cnpjCheck.cnpjStatus})`,
       forensic_message: cnpjCheck.reason || 'Irregularidade cadastral ou CNAE divergente detectado.',
       amount_at_risk: params.totalAmount,
       deviation_pct: 0,

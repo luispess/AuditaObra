@@ -1,22 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AssistantHistoryResponse } from '../types/copiloto';
-import { apiRequest, downloadBlob } from '../services/apiClient';
+import { apiRequest, downloadAuthenticatedFile } from '../services/apiClient';
 
 interface AssistenteScreenProps {
   data: AssistantHistoryResponse | null;
   loading: boolean;
   selectedProjectId: string;
-  initialPrompt?: string;
-  initialReceiptId?: string;
+  initialPrompt: string;
+  initialReceiptId: string;
   onConsumeInitialPrompt: () => void;
   onSelectProject: (projectId: string) => void;
   onRefresh: () => Promise<void>;
-  onGoBack: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-function formatBRL(v: number): string {
-  return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+interface ChatBubble {
+  id: string;
+  sender: 'user' | 'ai';
+  text: string;
+  copyPayload?: string;
+  recipientName?: string;
 }
 
 export const AssistenteScreen: React.FC<AssistenteScreenProps> = ({
@@ -26,583 +29,304 @@ export const AssistenteScreen: React.FC<AssistenteScreenProps> = ({
   initialPrompt,
   initialReceiptId,
   onConsumeInitialPrompt,
-  onSelectProject,
   onRefresh,
-  onGoBack,
   onNotify,
 }) => {
-  const [templateKey, setTemplateKey] = useState<string>('prestacao_contas');
   const [tone, setTone] = useState<'Formal' | 'Amigável' | 'Firme'>('Formal');
-  const [customPrompt, setCustomPrompt] = useState('');
-  const [omitPending, setOmitPending] = useState(true);
-  const [translateTechnical, setTranslateTechnical] = useState(true);
-  const [includeSignature, setIncludeSignature] = useState(true);
-  const [selectedReceiptIds, setSelectedReceiptIds] = useState<string[]>([]);
-
-  const [recipientName, setRecipientName] = useState('Sr. Cláudio');
-  const [previewText, setPreviewText] = useState(
-    'Olá Sr. Cláudio, segue o resumo auditado da Obra Apto 102 (01/12 a 05/12):\n\n• Material Hidráulico e Elétrico (Depósito Central): R$ 1.240,00\n• Pintura e Acabamento (Roberto Pintor): R$ 850,00\n\nTotal aprovado: R$ 2.090,00. Todos os comprovantes fiscais estão anexados.'
-  );
-  const [attachments, setAttachments] = useState<Array<{ receiptId: string; label: string }>>([
-    { receiptId: '82490000-0000-4000-8000-000000008249', label: 'NF-e #8249_DepositoCentral.pdf' },
-    { receiptId: '82480000-0000-4000-8000-000000008248', label: 'Comprovante_PIX_Roberto.pdf' },
-  ]);
-  const [updatedLabel, setUpdatedLabel] = useState('Atualizado agora ✨');
-
+  const [inputPrompt, setInputPrompt] = useState('');
   const [generating, setGenerating] = useState(false);
   const [sending, setSending] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [showProjectSwap, setShowProjectSwap] = useState(false);
-  const [showHelpModal, setShowHelpModal] = useState(false);
+  const [messages, setMessages] = useState<ChatBubble[]>([
+    {
+      id: 'welcome',
+      sender: 'ai',
+      text: 'Olá! Sou o Copiloto AuditaObra. Posso redigir prestações de contas, notificações de estorno de PIX agendado ou cobranças formais para WhatsApp usando os dados reais da sua obra.',
+    },
+  ]);
 
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-
-  const activeProject = data?.activeProject;
-  const receipts = data?.receipts || [];
-  const projects = data?.projects || [];
-  const history = data?.history || [];
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!receipts.length) return;
-    if (initialReceiptId) {
-      setSelectedReceiptIds([initialReceiptId]);
-    } else {
-      const defaults = receipts
-        .filter((r) => (omitPending ? r.open_alerts_count === 0 || r.status === 'APROVADO' || r.short_code === '#8249' : true))
-        .slice(0, 2)
-        .map((r) => r.id);
-      setSelectedReceiptIds(defaults.length > 0 ? defaults : receipts.slice(0, 2).map((r) => r.id));
-    }
-    if (activeProject) {
-      setRecipientName(activeProject.client_name);
-    }
-  }, [activeProject?.id, receipts.length]);
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
 
-  const runGenerate = async (overrides?: {
-    template?: string;
-    nextTone?: 'Formal' | 'Amigável' | 'Firme';
-    prompt?: string;
-    receiptsIds?: string[];
-    omit?: boolean;
-    translate?: boolean;
-    signature?: boolean;
-  }) => {
+  const runGeneratePrompt = async (promptText: string, templateKey = 'prestacao_contas', receiptOverride?: string) => {
+    const clean = promptText.trim();
+    if (!clean) return;
+
+    const userMsgId = `u-${Date.now()}`;
+    setMessages((prev) => [...prev, { id: userMsgId, sender: 'user', text: clean }]);
     setGenerating(true);
+
     try {
+      const targetProj = selectedProjectId || data?.activeProject?.id || data?.projects[0]?.id;
+      const lower = clean.toLowerCase();
+      const autoTemplate = lower.includes('pix') || lower.includes('estorno')
+        ? 'notificar_prestador'
+        : lower.includes('reembolso')
+        ? 'cobranca_reembolso'
+        : templateKey;
+
       const res = await apiRequest<{
         recipientName: string;
         bodyText: string;
-        attachments: Array<{ receiptId: string; label: string }>;
-        updatedLabel: string;
       }>('/api/assistant/generate', {
         method: 'POST',
         body: JSON.stringify({
-          projectId: selectedProjectId || activeProject?.id,
-          templateKey: overrides?.template ?? templateKey,
-          tone: overrides?.nextTone ?? tone,
-          receiptIds: overrides?.receiptsIds ?? selectedReceiptIds,
-          omitPendingAlerts: overrides?.omit ?? omitPending,
-          translateTechnical: overrides?.translate ?? translateTechnical,
-          includeSignature: overrides?.signature ?? includeSignature,
-          customPrompt: overrides?.prompt ?? customPrompt,
+          projectId: targetProj,
+          templateKey: autoTemplate,
+          tone,
+          receiptIds: receiptOverride ? [receiptOverride] : undefined,
+          omitPendingAlerts: false,
+          translateTechnical: true,
+          includeSignature: true,
+          customPrompt: clean,
         }),
       });
-      setRecipientName(res.recipientName);
-      setPreviewText(res.bodyText);
-      setAttachments(res.attachments);
-      setUpdatedLabel(res.updatedLabel);
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ai-${Date.now()}`,
+          sender: 'ai',
+          text: res.bodyText,
+          copyPayload: res.bodyText,
+          recipientName: res.recipientName,
+        },
+      ]);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao gerar texto com IA.', 'error');
+      onNotify(err instanceof Error ? err.message : 'Erro ao gerar mensagem com IA.', 'error');
     } finally {
       setGenerating(false);
     }
   };
 
   useEffect(() => {
-    if (initialPrompt && activeProject) {
-      setCustomPrompt(initialPrompt);
-      runGenerate({ prompt: initialPrompt, receiptsIds: initialReceiptId ? [initialReceiptId] : undefined });
-      onConsumeInitialPrompt();
-    }
-  }, [initialPrompt, activeProject?.id]);
+    if (!initialPrompt) return;
+    const p = initialPrompt;
+    const rid = initialReceiptId;
+    onConsumeInitialPrompt();
+    runGeneratePrompt(p, 'notificar_prestador', rid || undefined);
+  }, [initialPrompt]);
 
-  const handleToggleReceipt = (id: string) => {
-    const exists = selectedReceiptIds.includes(id);
-    const next = exists ? selectedReceiptIds.filter((x) => x !== id) : [...selectedReceiptIds, id];
-    setSelectedReceiptIds(next);
-    runGenerate({ receiptsIds: next });
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inputPrompt.trim() || generating) return;
+    const val = inputPrompt;
+    setInputPrompt('');
+    runGeneratePrompt(val);
   };
 
-  const handleSendAction = async (
-    channel: 'WhatsApp' | 'E-mail' | 'Rascunho' | 'Lembrete',
-    isDraft = false,
-    scheduledFor?: string
-  ) => {
+  const handleCopyAndSave = async (msg: ChatBubble) => {
+    const text = msg.copyPayload || msg.text;
+    try {
+      await navigator.clipboard.writeText(text);
+      onNotify('Texto copiado para WhatsApp!', 'success');
+    } catch {
+      onNotify('Texto pronto, selecione para copiar.', 'info');
+    }
+
     setSending(true);
     try {
       await apiRequest('/api/assistant/send', {
         method: 'POST',
         body: JSON.stringify({
-          projectId: selectedProjectId || activeProject?.id,
-          templateKey,
+          projectId: selectedProjectId || data?.activeProject?.id,
           tone,
-          channel,
-          recipientName,
-          bodyText: previewText,
-          attachedReceiptIds: selectedReceiptIds,
-          isDraft,
-          scheduledFor,
+          channel: 'WhatsApp',
+          recipientName: msg.recipientName || data?.activeProject?.client_name || 'Cliente',
+          bodyText: text,
         }),
       });
       await onRefresh();
-      onNotify(
-        isDraft
-          ? 'Documento salvo nos rascunhos!'
-          : scheduledFor
-          ? 'Lembrete agendado para daqui a 48h!'
-          : `Mensagem registrada e enviada via ${channel}! +30 XP`,
-        'success'
-      );
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao enviar comunicação.', 'error');
+    } catch {
+      // Non-blocking save
     } finally {
       setSending(false);
     }
   };
 
-  const handleCopyText = async () => {
+  const handleExportHtml = async (msg: ChatBubble) => {
     try {
-      await navigator.clipboard.writeText(previewText);
-      onNotify('Texto copiado para a área de transferência!', 'success');
-    } catch {
-      onNotify('Não foi possível copiar automaticamente.', 'info');
-    }
-  };
-
-  const handleToggleRecording = async () => {
-    if (recording && mediaRecorderRef.current) {
-      mediaRecorderRef.current.stop();
-      setRecording(false);
-      return;
-    }
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-      const sampleCmd = 'Cobrar nota fiscal pendente da Souza Elétrica em tom firme';
-      setCustomPrompt(sampleCmd);
-      await runGenerate({ prompt: sampleCmd, nextTone: 'Firme' });
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        const formData = new FormData();
-        formData.append('audio', blob, 'comando.webm');
-        try {
-          const res = await apiRequest<{ transcript: string }>('/api/assistant/audio', {
-            method: 'POST',
-            body: formData,
-          });
-          if (res.transcript) {
-            setCustomPrompt(res.transcript);
-            await runGenerate({ prompt: res.transcript });
-            onNotify('Áudio transcrito e aplicado pela IA!', 'success');
-          }
-        } catch (err) {
-          onNotify(err instanceof Error ? err.message : 'Falha ao transcrever áudio.', 'error');
-        }
-      };
-      mediaRecorderRef.current = recorder;
-      recorder.start();
-      setRecording(true);
-      onNotify('Gravando áudio... Toque novamente para finalizar.', 'info');
-    } catch {
-      onNotify('Permissão de microfone negada. Digite seu comando abaixo.', 'info');
+      await downloadAuthenticatedFile('/api/assistant/export-pdf', 'documento_auditaobra.html', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectName: data?.activeProject?.name || 'Obra',
+          recipientName: msg.recipientName || data?.activeProject?.client_name || 'Cliente',
+          bodyText: msg.copyPayload || msg.text,
+        }),
+      });
+      await onRefresh();
+      onNotify('Documento HTML salvo no Cloudflare R2 e baixado!', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao exportar documento.', 'error');
     }
   };
 
   if (loading && !data) {
     return (
-      <div className="screen-loading">
-        <i className="fas fa-circle-notch fa-spin" />
-        <p>Carregando Assistente de Escrita IA...</p>
+      <div className="flex flex-col items-center justify-center py-20 text-slate-500 gap-3">
+        <i className="fas fa-circle-notch fa-spin text-2xl text-emeraldDeep" />
+        <span className="text-xs font-semibold">Conectando Copiloto IA...</span>
       </div>
     );
   }
 
-  const templates = [
-    { key: 'prestacao_contas', cls: 't1', icon: 'fa-file-invoice-dollar', title: 'Prestação de Contas p/ Cliente', desc: 'Resumo financeiro e notas anexas' },
-    { key: 'cobranca_reembolso', cls: 't2', icon: 'fa-envelope-open-text', title: 'Cobrança Amigável de Reembolso', desc: 'Notificação elegante de gastos' },
-    { key: 'notificar_prestador', cls: 't3', icon: 'fa-file-alt', title: 'Notificar Prestador (PIX/Nota)', desc: 'Solicitar nota ou PIX correto' },
-    { key: 'relatorio_semanal', cls: 't4', icon: 'fa-chart-line', title: 'Relatório Semanal de Obra', desc: 'Compilado técnico para o cliente' },
-  ];
-
   return (
-    <div className="screen-shell">
-      <header className="detail-header">
-        <button type="button" className="icon-btn" onClick={onGoBack} aria-label="Voltar">
-          <i className="fas fa-chevron-left" />
-        </button>
-        <div className="header-title-area">
-          <h2>Assistente de Escrita IA 🪄✨</h2>
-          <p>Especialista Imobiliário &amp; Obras • Conectado aos seus recibos</p>
+    <section className="tab-screen space-y-3">
+      {/* Banner do Copiloto */}
+      <div className="fintech-card p-3.5 bg-gradient-to-r from-slateDark to-tealDeep text-white flex items-center gap-3">
+        <div className="w-10 h-10 rounded-2xl bg-emeraldBrand/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0">
+          <i className="fas fa-robot text-lg" />
         </div>
-        <button type="button" className="icon-btn" onClick={() => setShowHelpModal(true)} aria-label="Sobre o assistente">
-          <i className="fas fa-robot" />
-        </button>
-      </header>
-
-      <div className="content-scroll">
-        {/* Projeto Ativo */}
-        <div className="project-active">
-          <div>
-            <h3>
-              Projeto Ativo: {activeProject?.name || 'Obra Apto 102'} • {activeProject?.client_name || 'Sr. Cláudio'}
-            </h3>
-            <p>
-              ({receipts.length} recibos • {formatBRL(activeProject?.audited_total ?? 12450)})
-            </p>
-          </div>
-          <button type="button" className="btn-swap" onClick={() => setShowProjectSwap(true)}>
-            Trocar <i className="fas fa-exchange-alt" />
-          </button>
-        </div>
-
-        {/* Templates */}
-        <div className="section-title-compact">Templates Inteligentes do Nicho ⚡</div>
-        <p className="section-sub-hint">Selecione um modelo para começar</p>
-
-        <div className="templates-grid">
-          {templates.map((tpl) => (
-            <button
-              key={tpl.key}
-              type="button"
-              className={`template-card ${tpl.cls} ${templateKey === tpl.key ? 'active' : ''}`}
-              onClick={() => {
-                setTemplateKey(tpl.key);
-                runGenerate({ template: tpl.key });
-              }}
-            >
-              <i className={`fas ${tpl.icon}`} />
-              <h4>{tpl.title}</h4>
-              <p>{tpl.desc}</p>
-            </button>
-          ))}
-        </div>
-
-        {/* Prévia do Documento */}
-        <div className="section-title-compact">Prévia do Documento Gerado 📄</div>
-        <p className="section-sub-hint">
-          {generating ? 'Gerando com Gemini IA... ⏳' : `Gerado por IA • ${updatedLabel}`}
-        </p>
-
-        <div className="card">
-          <div className="doc-header">
-            <div className="doc-user">
-              <div className="doc-avatar">👨🏻‍💼</div>
-              <div className="doc-user-info">
-                <h4>{recipientName}</h4>
-                <p>Para: {recipientName} (Destinatário)</p>
-              </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <h2 className="font-display font-bold text-xs">Copiloto Jurídico &amp; Financeiro</h2>
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
             </div>
-            <div className="tone-tags">
-              {(['Formal', 'Amigável', 'Firme'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  className={`tone-tag ${tone === t ? 'active' : ''}`}
-                  onClick={() => {
-                    setTone(t);
-                    runGenerate({ nextTone: t });
-                  }}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <textarea
-            className="preview-box preview-textarea"
-            rows={6}
-            value={previewText}
-            onChange={(e) => setPreviewText(e.target.value)}
-          />
-
-          <div className="attachments">
-            {attachments.map((att) => (
-              <div key={att.receiptId} className="attachment-pill">
-                <i className="fas fa-paperclip" /> {att.label}
-              </div>
-            ))}
-          </div>
-
-          <div className="doc-actions">
-            <button
-              type="button"
-              className="btn-doc primary"
-              disabled={sending}
-              onClick={() => handleSendAction('WhatsApp')}
+            <select
+              value={tone}
+              onChange={(e) => setTone(e.target.value as 'Formal' | 'Amigável' | 'Firme')}
+              className="bg-white/15 border border-white/20 text-white text-[10px] font-bold rounded-lg px-2 py-0.5 focus:outline-none"
             >
-              <i className="fab fa-whatsapp" /> Enviar no WhatsApp
-            </button>
-            <button
-              type="button"
-              className="btn-doc secondary"
-              onClick={() =>
-                downloadBlob('/api/assistant/export-pdf', 'documento_copiloto_ia.html', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    projectName: activeProject?.name || 'Obra',
-                    recipientName,
-                    bodyText: previewText,
-                  }),
-                })
-                  .then(() => onNotify('Documento exportado!', 'success'))
-                  .catch((e) => onNotify(e.message, 'error'))
-              }
-            >
-              <i className="fas fa-download" /> PDF
-            </button>
-            <button type="button" className="btn-doc secondary" onClick={handleCopyText}>
-              <i className="fas fa-copy" /> Texto
-            </button>
+              <option value="Formal" className="text-slate-900">Tom Formal</option>
+              <option value="Amigável" className="text-slate-900">Tom Amigável</option>
+              <option value="Firme" className="text-slate-900">Tom Firme</option>
+            </select>
           </div>
-        </div>
-
-        {/* Input Chat */}
-        <div className="section-title-compact">Peça algo à IA ou envie um áudio 🎙️</div>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            runGenerate();
-          }}
-          className="chat-input-wrapper"
-        >
-          <div className="chat-input-pill">
-            <i className={`fas fa-microphone ${recording ? 'recording-pulse' : ''}`} onClick={handleToggleRecording} />
-            <input
-              type="text"
-              placeholder='Peça algo (ex: "Cobrar nota da Souza Elétrica")...'
-              value={customPrompt}
-              onChange={(e) => setCustomPrompt(e.target.value)}
-            />
-          </div>
-          <button type="submit" className="btn-send-circle" disabled={generating} aria-label="Gerar com IA">
-            <i className={`fas ${generating ? 'fa-spinner fa-spin' : 'fa-play'}`} />
-          </button>
-        </form>
-        <button type="button" className="audio-link" onClick={handleToggleRecording}>
-          <i className="fas fa-microphone" /> {recording ? 'Parar Gravação e Transcrever' : 'Gravar Áudio'}
-        </button>
-
-        {/* Seletor Granular */}
-        <div className="section-title-compact">
-          Seletor Granular de Recibos &amp; Itens <i className="fas fa-list text-light" />
-        </div>
-        <p className="section-sub-hint">Marque quais comprovantes entram no documento</p>
-
-        <div className="card card-compact-pad">
-          <div className="toggle-row-line">
-            <span>Omitir itens com alerta pendente</span>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={omitPending}
-                onChange={(e) => {
-                  setOmitPending(e.target.checked);
-                  runGenerate({ omit: e.target.checked });
-                }}
-              />
-              <span className="slider" />
-            </label>
-          </div>
-
-          {receipts.map((rec) => {
-            const checked = selectedReceiptIds.includes(rec.id);
-            const hasAlert = rec.open_alerts_count > 0;
-            return (
-              <div key={rec.id} className="receipt-check">
-                <div className="receipt-left">
-                  <button
-                    type="button"
-                    className={`checkbox-custom ${checked ? 'checked' : ''}`}
-                    onClick={() => handleToggleReceipt(rec.id)}
-                    aria-label={`Selecionar recibo ${rec.short_code}`}
-                  >
-                    {checked && <i className="fas fa-check" />}
-                  </button>
-                  <div className="receipt-info">
-                    <h4>
-                      {rec.short_code} • {rec.issuer_name}
-                    </h4>
-                    <span className={`receipt-badge ${hasAlert ? 'badge-orange-pill' : 'badge-green-pill'}`}>
-                      {hasAlert
-                        ? rec.is_scheduled
-                          ? 'PIX Agendado ⚠'
-                          : 'Alerta Pendente ⚠'
-                        : rec.status === 'APROVADO'
-                        ? 'Aprovado ✓'
-                        : 'Verificado ✓'}
-                    </span>
-                  </div>
-                </div>
-                <div className="receipt-value">{formatBRL(rec.total_amount)}</div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Personalização */}
-        <div className="section-title-compact">
-          Personalização, Tradução &amp; Assinatura <i className="fas fa-cog text-light" />
-        </div>
-        <div className="card card-compact-pad">
-          <div className="toggle-row-line">
-            <span>Traduzir códigos técnicos p/ linguagem simples</span>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={translateTechnical}
-                onChange={(e) => {
-                  setTranslateTechnical(e.target.checked);
-                  runGenerate({ translate: e.target.checked });
-                }}
-              />
-              <span className="slider" />
-            </label>
-          </div>
-          <div className="toggle-row-line">
-            <span>Incluir assinatura e dados PIX p/ reembolso</span>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={includeSignature}
-                onChange={(e) => {
-                  setIncludeSignature(e.target.checked);
-                  runGenerate({ signature: e.target.checked });
-                }}
-              />
-              <span className="slider" />
-            </label>
-          </div>
-
-          <p className="channels-subtitle">Canais e Ações Adicionais</p>
-          <div className="channels-grid">
-            <button type="button" className="btn-channel" onClick={() => handleSendAction('E-mail')}>
-              <i className="fas fa-envelope" /> Enviar por E-mail
-            </button>
-            <button
-              type="button"
-              className="btn-channel"
-              onClick={() =>
-                handleSendAction(
-                  'Lembrete',
-                  false,
-                  new Date(Date.now() + 48 * 3600 * 1000).toISOString()
-                )
-              }
-            >
-              <i className="far fa-clock" /> Agendar Lembrete (48h)
-            </button>
-            <button
-              type="button"
-              className="btn-channel btn-channel-full"
-              onClick={() => handleSendAction('Rascunho', true)}
-            >
-              <i className="far fa-save" /> Salvar Rascunho
-            </button>
-          </div>
-        </div>
-
-        {/* Histórico */}
-        <div className="section-title-compact">
-          Histórico de Comunicações &amp; Rascunhos <i className="far fa-clock text-light" />
-        </div>
-        <div className="card card-history-pad">
-          {history.map((h) => {
-            const isSent = h.status.includes('Enviado');
-            return (
-              <div key={h.id} className="history-item">
-                <div className="history-info">
-                  <h4>{h.title}</h4>
-                  <p>{h.body_text.slice(0, 75)}{h.body_text.length > 75 ? '...' : ''}</p>
-                </div>
-                <span className={`history-badge ${isSent ? 'badge-green-pill' : 'badge-orange-pill'}`}>
-                  {h.status}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="chat-bubble">
-          <div className="avatar">
-            <i className="fas fa-robot" />
-          </div>
-          <p>
-            <strong>Copiloto IA:</strong> &ldquo;Personalize os itens e canais acima. Tudo pronto para disparar!&rdquo;
+          <p className="text-[10.5px] text-slate-300 leading-snug mt-0.5">
+            Gera prestações de contas, notificações de glosa e cobranças formais prontas para WhatsApp.
           </p>
         </div>
       </div>
 
-      {/* Modal: Trocar Projeto */}
-      {showProjectSwap && (
-        <div className="modal-overlay active" onClick={() => setShowProjectSwap(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <h2>Selecionar Projeto Ativo</h2>
-            <div className="project-pick-list">
-              {projects.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`project-pick-btn ${p.id === activeProject?.id ? 'active' : ''}`}
-                  onClick={() => {
-                    onSelectProject(p.id);
-                    setShowProjectSwap(false);
-                  }}
-                >
-                  <span>
-                    {p.name} • {p.client_name}
-                  </span>
-                  {p.id === activeProject?.id && <i className="fas fa-check" />}
-                </button>
-              ))}
-            </div>
-            <button type="button" className="btn-secondary-modal" onClick={() => setShowProjectSwap(false)}>
-              Fechar
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Sugestões Rápidas Clicáveis */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <button
+          type="button"
+          disabled={generating}
+          onClick={() => runGeneratePrompt('Gerar Prestação de Contas consolidada desta obra', 'prestacao_contas')}
+          className="px-3 py-1.5 rounded-full bg-white border border-emerald-200 text-emerald-800 text-[10.5px] font-bold shrink-0 hover:bg-emerald-50 transition cursor-pointer"
+        >
+          📄 Gerar Prestação de Contas
+        </button>
+        <button
+          type="button"
+          disabled={generating}
+          onClick={() => runGeneratePrompt('Cobrar Estorno PIX Agendado não liquidado', 'notificar_prestador')}
+          className="px-3 py-1.5 rounded-full bg-white border border-rose-200 text-rose-700 text-[10.5px] font-bold shrink-0 hover:bg-rose-50 transition cursor-pointer"
+        >
+          🚨 Cobrar Estorno PIX Agendado
+        </button>
+        <button
+          type="button"
+          disabled={generating}
+          onClick={() => runGeneratePrompt('Resumo de Economia Protegida para enviar ao Cliente', 'relatorio_semanal')}
+          className="px-3 py-1.5 rounded-full bg-white border border-sky-200 text-sky-800 text-[10.5px] font-bold shrink-0 hover:bg-sky-50 transition cursor-pointer"
+        >
+          💰 Resumo de Economia para Cliente
+        </button>
+      </div>
 
-      {/* Modal: Ajuda */}
-      {showHelpModal && (
-        <div className="modal-overlay active" onClick={() => setShowHelpModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-icon">
-              <i className="fas fa-magic" />
+      {/* Feed de Mensagens */}
+      <div className="space-y-3 pb-4">
+        {messages.map((m) =>
+          m.sender === 'user' ? (
+            <div key={m.id} className="flex justify-end">
+              <div className="max-w-[82%] bg-slate-900 text-white rounded-2xl rounded-br-sm px-3.5 py-2.5 text-xs leading-relaxed shadow-sm">
+                {m.text}
+              </div>
             </div>
-            <h2>Assistente de Escrita IA</h2>
-            <p>
-              Escolha um template, ajuste o tom (Formal, Amigável ou Firme) e selecione os recibos auditados. A IA
-              traduz termos técnicos de obra para linguagem clara ao cliente.
-            </p>
-            <button type="button" className="btn-close" onClick={() => setShowHelpModal(false)}>
-              Entendi
-            </button>
+          ) : (
+            <div key={m.id} className="flex items-start gap-2">
+              <div className="w-7 h-7 rounded-xl bg-emeraldDeep text-white flex items-center justify-center text-xs shrink-0 mt-0.5">
+                <i className="fas fa-shield-halved" />
+              </div>
+              <div className="max-w-[86%] fintech-card p-3 rounded-tl-sm text-xs text-slate-800 leading-relaxed">
+                <div className="whitespace-pre-line">{m.text}</div>
+                {m.copyPayload && (
+                  <div className="flex flex-wrap gap-1.5 mt-2.5">
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => handleCopyAndSave(m)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10.5px] font-bold transition cursor-pointer"
+                    >
+                      <i className="fab fa-whatsapp text-emerald-600" /> Copiar p/ WhatsApp
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExportHtml(m)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-[10.5px] font-bold transition cursor-pointer"
+                    >
+                      <i className="fas fa-file-export text-slate-600" /> Baixar Doc
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )
+        )}
+
+        {generating && (
+          <div className="flex items-start gap-2">
+            <div className="w-7 h-7 rounded-xl bg-emeraldDeep text-white flex items-center justify-center text-xs shrink-0">
+              <i className="fas fa-spinner fa-spin" />
+            </div>
+            <div className="fintech-card p-3 text-xs text-slate-500">
+              Redigindo documento com Gemini IA...
+            </div>
+          </div>
+        )}
+        <div ref={chatEndRef} />
+      </div>
+
+      {/* Input Fixo de Mensagem */}
+      <div className="sticky bottom-0 pt-2 bg-gradient-to-t from-[#F1F5F9] via-[#F1F5F9] to-transparent">
+        <form
+          onSubmit={handleSubmit}
+          className="flex items-center gap-2 bg-white border border-slate-200 rounded-2xl p-1.5 shadow-md"
+        >
+          <input
+            type="text"
+            value={inputPrompt}
+            onChange={(e) => setInputPrompt(e.target.value)}
+            placeholder="Peça uma cobrança, glosa ou resumo..."
+            className="flex-1 bg-transparent px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={generating}
+            className="w-9 h-9 rounded-xl bg-emeraldDeep hover:bg-emerald-700 text-white flex items-center justify-center transition cursor-pointer shrink-0"
+          >
+            <i className="fas fa-paper-plane text-xs" />
+          </button>
+        </form>
+      </div>
+
+      {/* Histórico recente de envios */}
+      {data && data.history.length > 0 && (
+        <div className="fintech-card p-3.5 mt-2">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+            Histórico de Comunicações ({data.history.length})
+          </div>
+          <div className="space-y-1.5">
+            {data.history.slice(0, 3).map((h) => (
+              <div
+                key={h.id}
+                className="flex items-center justify-between gap-2 text-[11px] bg-slate-50 rounded-xl px-2.5 py-2"
+              >
+                <span className="font-semibold text-slate-800 truncate">{h.title}</span>
+                <span className="font-mono text-[9.5px] font-bold text-emeraldDeep shrink-0">
+                  {h.status}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 };

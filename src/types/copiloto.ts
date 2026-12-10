@@ -12,6 +12,10 @@ export interface AuthUser {
   report_signature?: string;
   avatar_url?: string;
   org_name: string;
+  niche_id?: string;
+  document_number?: string;
+  birth_date?: string;
+  has_password?: boolean;
 }
 
 export interface OtpRequestResponse {
@@ -45,6 +49,48 @@ export interface ProjectItem {
   updated_label: string;
 }
 
+export type StorageCategory = 'avatar' | 'receipt' | 'report' | 'export' | 'seal' | 'other';
+
+export interface StoredObjectHead {
+  exists: boolean;
+  key: string;
+  sizeBytes: number;
+  etag?: string;
+  contentType?: string;
+  lastModified?: string;
+  provider: 'cloudflare_r2' | 'local_mirror' | 'seed';
+}
+
+export interface StoredObjectListItem {
+  key: string;
+  fileName: string;
+  sizeBytes: number;
+  etag?: string;
+  lastModified?: string;
+  category: StorageCategory;
+}
+
+export interface R2StorageOverview {
+  provider: 'cloudflare_r2' | 'local_mirror';
+  r2Active: boolean;
+  bucketVerified: boolean;
+  bucketName: string;
+  totalObjects: number;
+  totalBytes: number;
+  counts: {
+    avatars: number;
+    receipts: number;
+    reports: number;
+    exports: number;
+    seals: number;
+  };
+  recentExports: StoredObjectListItem[];
+  items: StoredObjectListItem[];
+  error?: string;
+  avatarVerified?: boolean;
+  avatarSizeBytes?: number;
+}
+
 export interface DashboardSummary {
   user: {
     id: string;
@@ -57,6 +103,10 @@ export interface DashboardSummary {
     professional_doc?: string;
     report_signature?: string;
     avatar_url?: string;
+    org_name?: string;
+    niche_id?: string;
+    document_number?: string;
+    birth_date?: string;
     xp_total: number;
     level: number;
     level_xp: number;
@@ -93,6 +143,37 @@ export interface DashboardSummary {
   };
   insights: Array<{ icon: string; title: string; text: string }>;
   integrations: Array<{ id: string; name: string; status: string; detail: string }>;
+  storage?: R2StorageOverview;
+}
+
+export interface PixForensicReport {
+  verdict: 'AUTENTICO' | 'SUSPEITO' | 'AGENDADO_NAO_LIQUIDADO' | 'FALSO_OU_ADULTERADO';
+  authenticityScore: number;
+  isAuthentic: boolean;
+  isScheduledPix: boolean;
+  isEditedOrTampered: boolean;
+  documentPersonType: 'CNPJ' | 'CPF' | 'MISTO' | 'NAO_IDENTIFICADO';
+  personTypeDetail: string;
+  pixDetails: {
+    title: string;
+    senderName: string;
+    receiverName: string;
+    pixKey: string;
+    pixKeyType: string;
+    transactionId: string;
+    dateTime: string;
+    amount: number;
+    bankName: string;
+    documentNumber: string;
+  };
+  tamperingFindings: string[];
+  checks: Array<{
+    label: string;
+    status: 'OK' | 'ALERTA' | 'FALHA';
+    detail: string;
+  }>;
+  executiveSummary: string;
+  fileSha256: string;
 }
 
 export interface ReceiptRecord {
@@ -116,6 +197,26 @@ export interface ReceiptRecord {
   discount_amount: number;
   status: 'PENDENTE' | 'APROVADO' | 'REPORTADO' | 'REJEITADO';
   doc_summary: string;
+  file_hash?: string;
+  semantic_hash?: string;
+  forensicReport?: PixForensicReport | null;
+}
+
+export interface ReceiptUploadResponse {
+  receiptId: string;
+  shortCode: string;
+  alertsCount: number;
+  status: string;
+  forensicReport: PixForensicReport;
+  processedFilesCount?: number;
+  batchResults?: Array<{
+    receiptId: string;
+    shortCode: string;
+    alertsCount: number;
+    status: string;
+    forensicReport: PixForensicReport;
+    filename: string;
+  }>;
 }
 
 export interface ReceiptItemRow {
@@ -147,6 +248,13 @@ export interface ReceiptDocumentRow {
   file_name: string;
   file_type: string;
   file_size_label: string;
+  storage_key?: string;
+  r2Verified?: boolean;
+  r2SizeBytes?: number;
+  r2Etag?: string;
+  r2LastModified?: string;
+  r2Key?: string;
+  storageProvider?: 'cloudflare_r2' | 'local_mirror' | 'seed';
 }
 
 export interface AuditTrailLogRow {
@@ -162,7 +270,14 @@ export interface AuditAlertRow {
   id: string;
   receipt_id: string;
   project_id: string;
-  alert_type: 'PIX_AGENDADO' | 'DUPLICIDADE' | 'CNPJ_IRREGULAR' | 'SOBREPRECO' | 'SOMA_DIVERGENTE' | 'ITEM_PESSOAL';
+  alert_type:
+    | 'PIX_AGENDADO'
+    | 'DUPLICIDADE'
+    | 'CNPJ_IRREGULAR'
+    | 'SOBREPRECO'
+    | 'SOMA_DIVERGENTE'
+    | 'ITEM_PESSOAL'
+    | 'ADULTERACAO';
   severity: 'danger' | 'warning';
   title: string;
   subtitle: string;
@@ -179,6 +294,17 @@ export interface ReceiptDetailResponse {
   documents: ReceiptDocumentRow[];
   alerts: AuditAlertRow[];
   trailLogs: AuditTrailLogRow[];
+  forensicReport: PixForensicReport;
+  r2Summary?: {
+    provider: 'cloudflare_r2' | 'local_mirror';
+    bucketVerified: boolean;
+    reportKey: string;
+    reportExists: boolean;
+    reportSizeBytes: number;
+    reportEtag: string;
+    documentsCount: number;
+    verifiedDocumentsCount: number;
+  };
 }
 
 export interface AuditRules {
@@ -203,10 +329,16 @@ export interface ProfileResponse {
     report_signature: string;
     avatar_url: string;
     org_name: string;
+    niche_id: string;
+    document_number: string;
+    birth_date: string;
+    has_password?: boolean;
     xp_total: number;
     level: number;
   };
   rules: AuditRules;
+  storage?: R2StorageOverview;
+  avatarR2Meta?: StoredObjectHead;
 }
 
 export interface AuditAlertsResponse {
@@ -308,4 +440,12 @@ export interface GamificationProfileResponse {
     badge?: string;
   }>;
   nextConquests: Array<{ icon: string; title: string; desc: string }>;
+  referrals?: Array<{
+    id: string;
+    colleague_name: string;
+    colleague_contact: string;
+    referral_code: string;
+    xp_awarded: number;
+    created_at: string;
+  }>;
 }

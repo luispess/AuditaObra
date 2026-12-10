@@ -1,28 +1,21 @@
-import { db, pool } from '../../src/db/index.ts';
-import { sql } from 'drizzle-orm';
-import {
-  users,
-  projects,
-  receipts,
-  receiptItems,
-  receiptComments,
-  receiptDocuments,
-  auditAlerts,
-  auditTrailLogs,
-  assistantMessages,
-  orgRulesAndBadges,
-  referrals,
-  regionalPriceBenchmarks,
-  otpChallenges,
-} from '../../src/db/schema.ts';
+import Database from 'better-sqlite3';
+import fs from 'fs';
+import path from 'path';
+import { hashPassword } from '../services/authService.ts';
 
-export { db };
+const dataDir = '/data';
+if (!fs.existsSync(dataDir)) {
+  fs.mkdirSync(dataDir, { recursive: true });
+}
 
-/**
- * Initializes PostgreSQL relational tables on Neon and seeds demo data if empty.
- */
-export async function initDatabase(): Promise<void> {
-  await pool.query(`
+const dbPath = path.join(dataDir, 'copiloto.db');
+const sqlite = new Database(dbPath);
+sqlite.pragma('journal_mode = WAL');
+
+export const db = sqlite;
+
+export function initDatabase(): void {
+  sqlite.exec(`
     CREATE TABLE IF NOT EXISTS organizations_users (
       id TEXT PRIMARY KEY,
       uid TEXT UNIQUE,
@@ -47,6 +40,9 @@ export async function initDatabase(): Promise<void> {
       pix_type TEXT NOT NULL DEFAULT 'CPF/CNPJ',
       report_signature TEXT DEFAULT '',
       avatar_url TEXT DEFAULT '',
+      niche_id TEXT NOT NULL DEFAULT 'obras_imoveis',
+      document_number TEXT DEFAULT '',
+      birth_date TEXT DEFAULT '',
       created_at TEXT NOT NULL
     );
 
@@ -88,6 +84,7 @@ export async function initDatabase(): Promise<void> {
       semantic_hash TEXT NOT NULL,
       image_url TEXT,
       pix_image_url TEXT,
+      forensic_report_json TEXT,
       created_at TEXT NOT NULL
     );
 
@@ -217,46 +214,95 @@ export async function initDatabase(): Promise<void> {
     );
   `);
 
-  await seedInitialData();
+  const userCols = sqlite.prepare("PRAGMA table_info('organizations_users')").all() as Array<{ name: string }>;
+  if (!userCols.some((c) => c.name === 'niche_id')) {
+    sqlite.exec("ALTER TABLE organizations_users ADD COLUMN niche_id TEXT NOT NULL DEFAULT 'obras_imoveis'");
+  }
+  if (!userCols.some((c) => c.name === 'document_number')) {
+    sqlite.exec("ALTER TABLE organizations_users ADD COLUMN document_number TEXT DEFAULT ''");
+  }
+  if (!userCols.some((c) => c.name === 'birth_date')) {
+    sqlite.exec("ALTER TABLE organizations_users ADD COLUMN birth_date TEXT DEFAULT ''");
+  }
+
+  const receiptCols = sqlite.prepare("PRAGMA table_info('receipts')").all() as Array<{ name: string }>;
+  if (!receiptCols.some((c) => c.name === 'forensic_report_json')) {
+    sqlite.exec('ALTER TABLE receipts ADD COLUMN forensic_report_json TEXT');
+  }
+
+  // Normalize any direct private R2 S3 API avatar URLs to our authenticated R2 media proxy route
+  const usersWithR2Urls = sqlite
+    .prepare("SELECT id, avatar_url FROM organizations_users WHERE avatar_url LIKE 'http%/avatars/%'")
+    .all() as Array<{ id: string; avatar_url: string }>;
+  const updateAvatarStmt = sqlite.prepare('UPDATE organizations_users SET avatar_url = ? WHERE id = ?');
+  for (const row of usersWithR2Urls) {
+    const m = /(avatars\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(?:png|jpg|jpeg|webp))$/i.exec(
+      (row.avatar_url || '').trim()
+    );
+    if (m) {
+      updateAvatarStmt.run(`/api/media/${m[1]}`, row.id);
+    }
+  }
+
+  seedInitialData();
+
+  // Ensure demo account has a valid CNPJ and initial password hash (without overwriting user changes)
+  const demoUser = sqlite
+    .prepare('SELECT id, password_hash, document_number FROM organizations_users WHERE id = ?')
+    .get('550e8400-e29b-41d4-a716-446655440000') as
+    | { id: string; password_hash: string | null; document_number: string | null }
+    | undefined;
+  if (demoUser) {
+    if (!demoUser.password_hash) {
+      sqlite
+        .prepare('UPDATE organizations_users SET password_hash = ? WHERE id = ?')
+        .run(hashPassword('Audita@123'), demoUser.id);
+    }
+    if (!demoUser.document_number) {
+      sqlite
+        .prepare('UPDATE organizations_users SET document_number = ? WHERE id = ?')
+        .run('04.252.011/0001-10', demoUser.id);
+    }
+  }
 }
 
-async function seedInitialData(): Promise<void> {
-  const existing = await db.select({ id: users.id }).from(users).limit(1);
-  if (existing.length > 0) return;
+function seedInitialData(): void {
+  const countRow = sqlite.prepare('SELECT COUNT(*) as cnt FROM organizations_users').get() as { cnt: number };
+  if (countRow.cnt > 0) return;
 
   const now = new Date().toISOString();
   const userId = '550e8400-e29b-41d4-a716-446655440000';
 
-  await db.insert(users).values({
-    id: userId,
-    name: 'Mariana Silva',
-    email: 'mariana.silva@copilotoobra.com.br',
-    role: 'Mestre dos Recibos',
-    phone: '(11) 98765-4321',
-    pixKey: 'mariana.silva@copilotoobra.com.br',
-    orgName: 'MS Gestão de Obras & Imóveis',
-    xpTotal: 3250,
-    level: 4,
-    levelXp: 820,
-    nextLevelXp: 1000,
-    streakDays: 42,
-    savedMonth: 1150,
-    savedTotal: 3250,
-    hoursSaved: 28,
-    notesOrganized: 314,
-    referralCode: 'MARIANA-AUDITIA',
-    createdAt: now,
-  });
+  sqlite.prepare(`
+    INSERT INTO organizations_users (
+      id, name, email, role, phone, pix_key, org_name,
+      xp_total, level, level_xp, next_level_xp, streak_days,
+      saved_month, saved_total, hours_saved, notes_organized,
+      referral_code, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 3250, 4, 820, 1000, 42, 1150, 3250, 28, 314, 'MARIANA-AUDITIA', ?)
+  `).run(
+    userId,
+    'Mariana Silva',
+    'mariana.silva@copilotoobra.com.br',
+    'Mestre dos Recibos',
+    '(11) 98765-4321',
+    'mariana.silva@copilotoobra.com.br',
+    'MS Gestão de Obras & Imóveis',
+    now
+  );
 
   const proj1 = '11111111-1111-4111-8111-111111111101';
   const proj2 = '11111111-1111-4111-8111-111111111102';
   const proj3 = '11111111-1111-4111-8111-111111111103';
 
-  await db.insert(projects).values([
-    { id: proj1, userId, name: 'Obra Apto 102', clientName: 'Sr. Cláudio', category: 'Hidráulica & Elétrica', budgetTotal: 15000, auditedTotal: 12450, auditPct: 82, pendingCount: 1, status: 'ATIVO', teamCount: 3, updatedLabel: 'hoje, 11:30', createdAt: now },
-    { id: proj2, userId, name: 'Casa Jardins', clientName: 'Dra. Ana', category: 'Reforma Geral', budgetTotal: 20000, auditedTotal: 5970, auditPct: 100, pendingCount: 0, status: 'OK', teamCount: 2, updatedLabel: 'ontem, 17:15', createdAt: now },
-    { id: proj3, userId, name: 'Reforma Studio', clientName: 'Carlos', category: 'Acabamento', budgetTotal: 8500, auditedTotal: 0, auditPct: 0, pendingCount: 0, status: 'AGUARDANDO', teamCount: 1, updatedLabel: 'há 2 dias', createdAt: now },
-  ]);
+  const insertProj = sqlite.prepare(`
+    INSERT INTO projects (id, user_id, name, client_name, category, budget_total, audited_total, audit_pct, pending_count, status, team_count, updated_label, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  insertProj.run(proj1, userId, 'Obra Apto 102', 'Sr. Cláudio', 'Hidráulica & Elétrica', 15000, 12450, 82, 1, 'ATIVO', 3, 'hoje, 11:30', now);
+  insertProj.run(proj2, userId, 'Casa Jardins', 'Dra. Ana', 'Reforma Geral', 20000, 5970, 100, 0, 'OK', 2, 'ontem, 17:15', now);
+  insertProj.run(proj3, userId, 'Reforma Studio', 'Carlos', 'Acabamento', 8500, 0, 0, 0, 'AGUARDANDO', 1, 'há 2 dias', now);
 
   const rec8249 = '82490000-0000-4000-8000-000000008249';
   const rec8248 = '82480000-0000-4000-8000-000000008248';
@@ -265,59 +311,68 @@ async function seedInitialData(): Promise<void> {
   const rec8245 = '82450000-0000-4000-8000-000000008245';
   const rec8244 = '82440000-0000-4000-8000-000000008244';
 
-  await db.insert(receipts).values([
-    { id: rec8249, shortCode: '#8249', userId, projectId: proj1, issuerName: 'Depósito Central de Materiais Ltda', issuerCnpj: '12.345.678/0001-90', cnpjStatus: 'Ativo ✓', cnaeValid: 1, receiptDatetime: '05/12/2026 às 14:32', paymentMethod: 'PIX (Chave CNPJ)', isScheduled: 1, scheduledDate: '07/12/2026', category: 'Hidráulica & Elétrica 🛠️', totalAmount: 1240.00, discountAmount: 0, status: 'PENDENTE', docSummary: 'Cupom Fiscal + Comprovante PIX', fileHash: 'hash-8249', semanticHash: 'sem-8249', createdAt: now },
-    { id: rec8248, shortCode: '#8248', userId, projectId: proj1, issuerName: 'Roberto Pintor', issuerCnpj: '44.123.890/0001-55', cnpjStatus: 'Ativo ✓', cnaeValid: 1, receiptDatetime: '04/12/2026 às 16:10', paymentMethod: 'PIX Liquidado', isScheduled: 0, scheduledDate: null, category: 'Pintura e Acabamento', totalAmount: 850.00, discountAmount: 0, status: 'APROVADO', docSummary: 'Comprovante PIX', fileHash: 'hash-8248', semanticHash: 'sem-8248', createdAt: now },
-    { id: rec8247, shortCode: '#8247', userId, projectId: proj1, issuerName: 'Elétrica Silva', issuerCnpj: '33.987.654/0001-10', cnpjStatus: 'Ativo ✓', cnaeValid: 1, receiptDatetime: '04/12/2026 às 10:15', paymentMethod: 'PIX (Agendado)', isScheduled: 1, scheduledDate: '07/12/2026', category: 'Elétrica', totalAmount: 420.00, discountAmount: 0, status: 'PENDENTE', docSummary: 'Comprovante de Agendamento PIX', fileHash: 'hash-8247', semanticHash: 'sem-8247', createdAt: now },
-    { id: rec8246, shortCode: '#8246', userId, projectId: proj1, issuerName: 'Depósito Central', issuerCnpj: '12.345.678/0001-90', cnpjStatus: 'Ativo ✓', cnaeValid: 1, receiptDatetime: '05/12/2026 às 09:20', paymentMethod: 'PIX Liquidado', isScheduled: 0, scheduledDate: null, category: 'Alvenaria', totalAmount: 185.00, discountAmount: 0, status: 'PENDENTE', docSummary: 'NF-e Duplicada (03/12 e 05/12)', fileHash: 'hash-8246', semanticHash: 'sem-cimento-185', createdAt: now },
-    { id: rec8245, shortCode: '#8245', userId, projectId: proj1, issuerName: 'Souza Elétrica', issuerCnpj: '23.456.789/0001-12', cnpjStatus: 'Baixado na Receita Federal', cnaeValid: 0, receiptDatetime: '03/12/2026 às 15:40', paymentMethod: 'PIX Liquidado', isScheduled: 0, scheduledDate: null, category: 'Elétrica', totalAmount: 320.00, discountAmount: 0, status: 'PENDENTE', docSummary: 'Recibo de Serviço Elétrico', fileHash: 'hash-8245', semanticHash: 'sem-8245', createdAt: now },
-    { id: rec8244, shortCode: '#8244', userId, projectId: proj2, issuerName: 'Casa das Tintas Ltda', issuerCnpj: '11.222.333/0001-44', cnpjStatus: 'Ativo ✓', cnaeValid: 1, receiptDatetime: '02/12/2026 às 11:00', paymentMethod: 'PIX Liquidado', isScheduled: 0, scheduledDate: null, category: 'Pintura', totalAmount: 5970.00, discountAmount: 0, status: 'APROVADO', docSummary: 'NF-e Material de Pintura', fileHash: 'hash-8244', semanticHash: 'sem-8244', createdAt: now },
-  ]);
+  const insertReceipt = sqlite.prepare(`
+    INSERT INTO receipts (id, short_code, user_id, project_id, issuer_name, issuer_cnpj, cnpj_status, cnae_valid, receipt_datetime, payment_method, is_scheduled, scheduled_date, category, total_amount, discount_amount, status, doc_summary, file_hash, semantic_hash, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
 
-  await db.insert(receiptItems).values([
-    { id: 'item-8249-1', receiptId: rec8249, description: '10 un - Tubo PVC Tigre 50mm', simpleDescription: '10 tubos hidráulicos Tigre 50mm (água e esgoto)', quantity: 10, unitPrice: 32, totalPrice: 320, hasOverprice: 0, overpricePct: 0, benchmarkPrice: 320 },
-    { id: 'item-8249-2', receiptId: rec8249, description: '05 un - Cimento Votoran CP-II', simpleDescription: '5 sacos de cimento uso geral para alvenaria', quantity: 5, unitPrice: 39, totalPrice: 195, hasOverprice: 0, overpricePct: 0, benchmarkPrice: 190 },
-    { id: 'item-8249-3', receiptId: rec8249, description: '02 un - Cabo Flexível 4mm', simpleDescription: '2 rolos de fio elétrico flexível 4mm (100m)', quantity: 2, unitPrice: 270, totalPrice: 540, hasOverprice: 1, overpricePct: 12.5, benchmarkPrice: 480 },
-    { id: 'item-8249-4', receiptId: rec8249, description: '01 un - Caixa de Passagem', simpleDescription: '1 caixa de inspeção para fiação elétrica', quantity: 1, unitPrice: 185, totalPrice: 185, hasOverprice: 0, overpricePct: 0, benchmarkPrice: 185 },
-    { id: 'item-8248-1', receiptId: rec8248, description: 'Pintura e Acabamento', simpleDescription: 'Mão de obra de pintura e acabamento interno', quantity: 1, unitPrice: 850, totalPrice: 850, hasOverprice: 0, overpricePct: 0, benchmarkPrice: 850 },
-    { id: 'item-8247-1', receiptId: rec8247, description: 'Instalação Quadro Elétrico', simpleDescription: 'Revisão e instalação de disjuntores no quadro', quantity: 1, unitPrice: 420, totalPrice: 420, hasOverprice: 0, overpricePct: 0, benchmarkPrice: 420 },
-    { id: 'item-8246-1', receiptId: rec8246, description: '05 un - Cimento CP-II 50kg', simpleDescription: '5 sacos de cimento CP-II', quantity: 5, unitPrice: 37, totalPrice: 185, hasOverprice: 0, overpricePct: 0, benchmarkPrice: 185 },
-    { id: 'item-8245-1', receiptId: rec8245, description: 'Pontos de Tomada e Iluminação', simpleDescription: 'Instalação de pontos elétricos adicionais', quantity: 1, unitPrice: 320, totalPrice: 320, hasOverprice: 0, overpricePct: 0, benchmarkPrice: 320 },
-    { id: 'item-8244-1', receiptId: rec8244, description: 'Tintas Acrílicas e Massa Corrida', simpleDescription: 'Kit completo de pintura residencial externa/interna', quantity: 1, unitPrice: 5970, totalPrice: 5970, hasOverprice: 0, overpricePct: 0, benchmarkPrice: 5970 },
-  ]);
+  insertReceipt.run(rec8249, '#8249', userId, proj1, 'Depósito Central de Materiais Ltda', '12.345.678/0001-90', 'Ativo ✓', 1, '05/12/2026 às 14:32', 'PIX (Chave CNPJ)', 1, '07/12/2026', 'Hidráulica & Elétrica 🛠️', 1240.00, 0, 'PENDENTE', 'Cupom Fiscal + Comprovante PIX', 'hash-8249', 'sem-8249', now);
+  insertReceipt.run(rec8248, '#8248', userId, proj1, 'Roberto Pintor', '44.123.890/0001-55', 'Ativo ✓', 1, '04/12/2026 às 16:10', 'PIX Liquidado', 0, null, 'Pintura e Acabamento', 850.00, 0, 'APROVADO', 'Comprovante PIX', 'hash-8248', 'sem-8248', now);
+  insertReceipt.run(rec8247, '#8247', userId, proj1, 'Elétrica Silva', '33.987.654/0001-10', 'Ativo ✓', 1, '04/12/2026 às 10:15', 'PIX (Agendado)', 1, '07/12/2026', 'Elétrica', 420.00, 0, 'PENDENTE', 'Comprovante de Agendamento PIX', 'hash-8247', 'sem-8247', now);
+  insertReceipt.run(rec8246, '#8246', userId, proj1, 'Depósito Central', '12.345.678/0001-90', 'Ativo ✓', 1, '05/12/2026 às 09:20', 'PIX Liquidado', 0, null, 'Alvenaria', 185.00, 0, 'PENDENTE', 'NF-e Duplicada (03/12 e 05/12)', 'hash-8246', 'sem-cimento-185', now);
+  insertReceipt.run(rec8245, '#8245', userId, proj1, 'Souza Elétrica', '23.456.789/0001-12', 'Baixado na Receita Federal', 0, '03/12/2026 às 15:40', 'PIX Liquidado', 0, null, 'Elétrica', 320.00, 0, 'PENDENTE', 'Recibo de Serviço Elétrico', 'hash-8245', 'sem-8245', now);
+  insertReceipt.run(rec8244, '#8244', userId, proj2, 'Casa das Tintas Ltda', '11.222.333/0001-44', 'Ativo ✓', 1, '02/12/2026 às 11:00', 'PIX Liquidado', 0, null, 'Pintura', 5970.00, 0, 'APROVADO', 'NF-e Material de Pintura', 'hash-8244', 'sem-8244', now);
 
-  await db.insert(receiptComments).values({
-    id: 'cmt-1',
-    receiptId: rec8249,
-    authorName: 'Mariana Silva',
-    authorAvatar: '👩🏻‍💼',
-    commentText: 'Falar com Depósito Central antes de aprovar o cabo flexível',
-    createdLabel: 'Há 5 min',
-    createdAt: now,
-  });
+  const insertItem = sqlite.prepare(`
+    INSERT INTO receipt_items (id, receipt_id, description, simple_description, quantity, unit_price, total_price, has_overprice, overprice_pct, benchmark_price)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
 
-  await db.insert(receiptDocuments).values([
-    { id: 'doc-8249-xml', receiptId: rec8249, fileName: 'XML_NFe_8249.xml', fileType: 'XML', fileSizeLabel: 'XML • 12 KB', storageKey: 'seed-xml-8249', createdAt: now },
-    { id: 'doc-8249-pdf', receiptId: rec8249, fileName: 'Comprovante_PIX_Original.pdf', fileType: 'PDF', fileSizeLabel: 'PDF • 184 KB', storageKey: 'seed-pdf-8249', createdAt: now },
-  ]);
+  insertItem.run('item-8249-1', rec8249, '10 un - Tubo PVC Tigre 50mm', '10 tubos hidráulicos Tigre 50mm (água e esgoto)', 10, 32, 320, 0, 0, 320);
+  insertItem.run('item-8249-2', rec8249, '05 un - Cimento Votoran CP-II', '5 sacos de cimento uso geral para alvenaria', 5, 39, 195, 0, 0, 190);
+  insertItem.run('item-8249-3', rec8249, '02 un - Cabo Flexível 4mm', '2 rolos de fio elétrico flexível 4mm (100m)', 2, 270, 540, 1, 12.5, 480);
+  insertItem.run('item-8249-4', rec8249, '01 un - Caixa de Passagem', '1 caixa de inspeção para fiação elétrica', 1, 185, 185, 0, 0, 185);
+  insertItem.run('item-8248-1', rec8248, 'Pintura e Acabamento', 'Mão de obra de pintura e acabamento interno', 1, 850, 850, 0, 0, 850);
+  insertItem.run('item-8247-1', rec8247, 'Instalação Quadro Elétrico', 'Revisão e instalação de disjuntores no quadro', 1, 420, 420, 0, 0, 420);
+  insertItem.run('item-8246-1', rec8246, '05 un - Cimento CP-II 50kg', '5 sacos de cimento CP-II', 5, 37, 185, 0, 0, 185);
+  insertItem.run('item-8245-1', rec8245, 'Pontos de Tomada e Iluminação', 'Instalação de pontos elétricos adicionais', 1, 320, 320, 0, 0, 320);
+  insertItem.run('item-8244-1', rec8244, 'Tintas Acrílicas e Massa Corrida', 'Kit completo de pintura residencial externa/interna', 1, 5970, 5970, 0, 0, 5970);
 
-  await db.insert(auditAlerts).values([
-    { id: 'alt-1001-uuid', userId, receiptId: rec8247, projectId: proj1, alertType: 'PIX_AGENDADO', severity: 'danger', title: 'PIX Agendado (Não Liquidado) • R$ 420,00', subtitle: 'Prestador: Elétrica Silva • Obra Apto 102 • Agendado p/ 07/12', forensicMessage: 'Alerta Forense: Comprovante de agendamento, não foi pago de fato. Risco de cancelamento.', amountAtRisk: 420.00, deviationPct: 0, status: 'ABERTO', createdAt: now },
-    { id: 'alt-1002-uuid', userId, receiptId: rec8246, projectId: proj1, alertType: 'DUPLICIDADE', severity: 'warning', title: 'Possível Duplicidade • R$ 185,00', subtitle: 'Depósito Central • Nota enviada 2x (03/12 e 05/12)', forensicMessage: '99% Idênticas: Mesmo valor, data e itens (Cimento CP-II)', amountAtRisk: 185.00, deviationPct: 0, status: 'ABERTO', createdAt: now },
-    { id: 'alt-1003-uuid', userId, receiptId: rec8245, projectId: proj1, alertType: 'CNPJ_IRREGULAR', severity: 'warning', title: 'CNPJ Inapto & CNAE Divergente • R$ 320,00', subtitle: 'Souza Elétrica • CNPJ 23.456.789/0001-12 baixado na Receita Federal', forensicMessage: 'Irregular: CNPJ inativo/baixado. Prestador irregular fiscalmente.', amountAtRisk: 320.00, deviationPct: 0, status: 'ABERTO', createdAt: now },
-    { id: 'alt-1004-uuid', userId, receiptId: rec8249, projectId: proj1, alertType: 'SOBREPRECO', severity: 'warning', title: 'Alerta de Sobrepreço • +12% (R$ 60,00)', subtitle: 'Depósito Central • Cabo Flexível 4mm 100m', forensicMessage: 'Auditoria Forense: Pago R$ 540,00 vs. Média Regional R$ 480,00', amountAtRisk: 60.00, deviationPct: 12.5, status: 'ABERTO', createdAt: now },
-  ]);
+  sqlite.prepare(`
+    INSERT INTO receipt_comments (id, receipt_id, author_name, author_avatar, comment_text, created_label, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run('cmt-1', rec8249, 'Mariana Silva', '👩🏻‍💼', 'Falar com Depósito Central antes de aprovar o cabo flexível', 'Há 5 min', now);
 
-  await db.insert(auditTrailLogs).values([
-    { id: 'trl-1', userId, receiptId: rec8249, projectId: proj1, timeLabel: '14:32', title: 'Enviado via WhatsApp por Mariana Silva', detail: 'Enviado do número (11) 98765-4321', statusType: 'success', actor: 'Mariana Silva', createdAt: now },
-    { id: 'trl-2', userId, receiptId: rec8249, projectId: proj1, timeLabel: '14:32', title: 'Leitura OCR & Validação Receita Federal concluída (3s)', detail: 'CNPJ 12.345.678/0001-90 ativo e regular', statusType: 'success', actor: 'Auditor Forense IA', createdAt: now },
-    { id: 'trl-3', userId, receiptId: rec8249, projectId: proj1, timeLabel: '14:33', title: 'Alerta gerado: Comprovante PIX Agendado + Sobrepreço em Cabo Flexível', detail: 'Auditor Forense IA • Requer revisão manual antes de liquidar', statusType: 'warning', actor: 'Auditor Forense IA', createdAt: now },
-  ]);
+  const insertDoc = sqlite.prepare(`
+    INSERT INTO receipt_documents (id, receipt_id, file_name, file_type, file_size_label, storage_key, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertDoc.run('doc-8249-xml', rec8249, 'XML_NFe_8249.xml', 'XML', 'XML • 12 KB', 'seed-xml-8249', now);
+  insertDoc.run('doc-8249-pdf', rec8249, 'Comprovante_PIX_Original.pdf', 'PDF', 'PDF • 184 KB', 'seed-pdf-8249', now);
 
-  await db.insert(assistantMessages).values([
-    { id: 'msg-1', userId, projectId: proj1, templateKey: 'prestacao_contas', tone: 'Formal', channel: 'WhatsApp', recipientName: 'Sr. Cláudio', title: '05/12 • Prestação de Contas enviada p/ Sr. Cláudio', bodyText: 'Via WhatsApp • 8 recibos anexados', attachedReceiptIds: JSON.stringify([rec8249, rec8248]), status: 'Enviado ✓', createdAt: now },
-    { id: 'msg-2', userId, projectId: proj1, templateKey: 'notificar_prestador', tone: 'Firme', channel: 'WhatsApp', recipientName: 'Souza Elétrica', title: '03/12 • Cobrança de NF-e enviada p/ Souza Elétrica', bodyText: 'Solicitação de nota válida', attachedReceiptIds: JSON.stringify([rec8245]), status: 'Aguardando ⏳', createdAt: now },
-  ]);
+  const insertAlert = sqlite.prepare(`
+    INSERT INTO audit_alerts (id, user_id, receipt_id, project_id, alert_type, severity, title, subtitle, forensic_message, amount_at_risk, deviation_pct, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertAlert.run('alt-1001-uuid', userId, rec8247, proj1, 'PIX_AGENDADO', 'danger', 'PIX Agendado (Não Liquidado) • R$ 420,00', 'Prestador: Elétrica Silva • Obra Apto 102 • Agendado p/ 07/12', 'Alerta Forense: Comprovante de agendamento, não foi pago de fato. Risco de cancelamento.', 420.00, 0, 'ABERTO', now);
+  insertAlert.run('alt-1002-uuid', userId, rec8246, proj1, 'DUPLICIDADE', 'warning', 'Possível Duplicidade • R$ 185,00', 'Depósito Central • Nota enviada 2x (03/12 e 05/12)', '99% Idênticas: Mesmo valor, data e itens (Cimento CP-II)', 185.00, 0, 'ABERTO', now);
+  insertAlert.run('alt-1003-uuid', userId, rec8245, proj1, 'CNPJ_IRREGULAR', 'warning', 'CNPJ Inapto & CNAE Divergente • R$ 320,00', 'Souza Elétrica • CNPJ 23.456.789/0001-12 baixado na Receita Federal', 'Irregular: CNPJ inativo/baixado. Prestador irregular fiscalmente.', 320.00, 0, 'ABERTO', now);
+  insertAlert.run('alt-1004-uuid', userId, rec8249, proj1, 'SOBREPRECO', 'warning', 'Alerta de Sobrepreço • +12% (R$ 60,00)', 'Depósito Central • Cabo Flexível 4mm 100m', 'Auditoria Forense: Pago R$ 540,00 vs. Média Regional R$ 480,00', 60.00, 12.5, 'ABERTO', now);
+
+  const insertLog = sqlite.prepare(`
+    INSERT INTO audit_trail_logs (id, user_id, receipt_id, project_id, time_label, title, detail, status_type, actor, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertLog.run('trl-1', userId, rec8249, proj1, '14:32', 'Enviado via WhatsApp por Mariana Silva', 'Enviado do número (11) 98765-4321', 'success', 'Mariana Silva', now);
+  insertLog.run('trl-2', userId, rec8249, proj1, '14:32', 'Leitura OCR & Validação Receita Federal concluída (3s)', 'CNPJ 12.345.678/0001-90 ativo e regular', 'success', 'Auditor Forense IA', now);
+  insertLog.run('trl-3', userId, rec8249, proj1, '14:33', 'Alerta gerado: Comprovante PIX Agendado + Sobrepreço em Cabo Flexível', 'Auditor Forense IA • Requer revisão manual antes de liquidar', 'warning', 'Auditor Forense IA', now);
+
+  const insertMsg = sqlite.prepare(`
+    INSERT INTO assistant_messages (id, user_id, project_id, template_key, tone, channel, recipient_name, title, body_text, attached_receipt_ids, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertMsg.run('msg-1', userId, proj1, 'prestacao_contas', 'Formal', 'WhatsApp', 'Sr. Cláudio', '05/12 • Prestação de Contas enviada p/ Sr. Cláudio', 'Via WhatsApp • 8 recibos anexados', JSON.stringify([rec8249, rec8248]), 'Enviado ✓', now);
+  insertMsg.run('msg-2', userId, proj1, 'notificar_prestador', 'Firme', 'WhatsApp', 'Souza Elétrica', '03/12 • Cobrança de NF-e enviada p/ Souza Elétrica', 'Solicitação de nota válida', JSON.stringify([rec8245]), 'Aguardando ⏳', now);
 
   const badges = [
     { id: 'b1', title: 'Olho Clínico', desc: 'Pegou 1º PIX Agendado', icon: 'fa-trophy', color: 'gold', unlocked: true, statusLabel: 'Concluído ✓' },
@@ -340,26 +395,18 @@ async function seedInitialData(): Promise<void> {
     { id: 'r3', theme: 'r3', icon: 'fa-certificate', title: 'Selo Digital "Operação Auditada IA"', desc: 'Insira no seu site/WhatsApp', downloadable: true, unlocked: true },
   ];
 
-  await db.insert(orgRulesAndBadges).values({
-    id: 'rules-default',
-    userId,
-    blockScheduledPix: 1,
-    checkCnpjCnae: 1,
-    alertOverpriceAbove10: 1,
-    overpriceThresholdPct: 10,
-    detectPersonalItems: 1,
-    detectDuplicateNotes: 1,
-    badgesJson: JSON.stringify(badges),
-    challengesJson: JSON.stringify(challenges),
-    rewardsJson: JSON.stringify(rewards),
-    updatedAt: now,
-  });
+  sqlite.prepare(`
+    INSERT INTO org_rules_and_badges (id, user_id, block_scheduled_pix, check_cnpj_cnae, alert_overprice_above_10, overprice_threshold_pct, detect_personal_items, detect_duplicate_notes, badges_json, challenges_json, rewards_json, updated_at)
+    VALUES (?, ?, 1, 1, 1, 10, 1, 1, ?, ?, ?, ?)
+  `).run('rules-default', userId, JSON.stringify(badges), JSON.stringify(challenges), JSON.stringify(rewards), now);
 
-  await db.insert(regionalPriceBenchmarks).values([
-    { id: 'bm-1', keyword: 'cabo flexivel 4mm', referencePrice: 480.00, unitLabel: '2 rolos 100m' },
-    { id: 'bm-2', keyword: 'cimento', referencePrice: 37.00, unitLabel: 'saco 50kg' },
-    { id: 'bm-3', keyword: 'tubo pvc', referencePrice: 32.00, unitLabel: 'barra 50mm' },
-    { id: 'bm-4', keyword: 'tinta acrilica', referencePrice: 320.00, unitLabel: 'lata 18L' },
-    { id: 'bm-5', keyword: 'disjuntor', referencePrice: 45.00, unitLabel: 'unidade' },
-  ]);
+  const insertBenchmark = sqlite.prepare(`
+    INSERT INTO regional_price_benchmarks (id, keyword, reference_price, unit_label)
+    VALUES (?, ?, ?, ?)
+  `);
+  insertBenchmark.run('bm-1', 'cabo flexivel 4mm', 480.00, '2 rolos 100m');
+  insertBenchmark.run('bm-2', 'cimento', 37.00, 'saco 50kg');
+  insertBenchmark.run('bm-3', 'tubo pvc', 32.00, 'barra 50mm');
+  insertBenchmark.run('bm-4', 'tinta acrilica', 320.00, 'lata 18L');
+  insertBenchmark.run('bm-5', 'disjuntor', 45.00, 'unidade');
 }

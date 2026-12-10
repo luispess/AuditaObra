@@ -26,10 +26,24 @@ export interface ExtractedReceiptItem {
 export interface ExtractedReceiptPayload {
   issuerName: string;
   issuerCnpj: string;
+  senderName: string;
+  senderDocument: string;
+  receiverName: string;
+  receiverDocument: string;
+  documentPersonType: 'CNPJ' | 'CPF' | 'MISTO' | 'NAO_IDENTIFICADO';
+  pixKey: string;
+  pixKeyType: string;
+  transactionId: string;
+  receiptTitle: string;
+  bankName: string;
   receiptDatetime: string;
   paymentMethod: string;
   isScheduled: boolean;
   scheduledDate: string | null;
+  visualTamperingDetected: boolean;
+  visualTamperingReasons: string[];
+  authenticityConfidence: number;
+  forensicSummary: string;
   category: string;
   totalAmount: number;
   discountAmount: number;
@@ -65,7 +79,7 @@ function isQuotaOrRateLimitError(err: unknown): boolean {
 function formatGeminiErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes('<!doctype') || raw.includes('<html') || raw.includes('Unexpected token')) {
-    return 'O serviço de leitura da IA recebeu uma resposta inválida ao processar o PDF. Tente reenviar o arquivo ou usar um PDF mais leve.';
+    return 'O serviço de leitura da IA recebeu uma resposta inválida ao processar o arquivo. Tente reenviar em PDF ou imagem mais leve.';
   }
   if (isQuotaOrRateLimitError(err)) {
     return 'Limite temporário de requisições da IA atingido. Tente novamente em alguns instantes ou utilize um arquivo XML / descrição manual.';
@@ -74,7 +88,7 @@ function formatGeminiErrorMessage(err: unknown): string {
     return 'O serviço de IA está com alta demanda no momento. Tente reenviar o arquivo em alguns segundos.';
   }
   if (raw.includes('INVALID_ARGUMENT') || raw.includes('corrupted') || raw.includes('password')) {
-    return 'Não foi possível ler este PDF. Verifique se o arquivo não está protegido por senha, vazio ou corrompido.';
+    return 'Não foi possível ler este PDF/imagem. Verifique se o arquivo não está protegido por senha, vazio ou corrompido.';
   }
   if (raw.includes('GEMINI_API_KEY')) {
     return raw;
@@ -112,7 +126,7 @@ async function generateContentWithFallback(
         : undefined;
       try {
         const fallbackResponse = await ai.models.generateContent({
-          model: 'gemini-3.1-flash-lite',
+          model: 'gemini-3.5-flash-lite',
           ...request,
           config: fallbackConfig,
         });
@@ -121,7 +135,7 @@ async function generateContentWithFallback(
         if (isTransientUnavailableError(fallbackErr)) {
           await new Promise((r) => setTimeout(r, 900));
           const retryResponse = await ai.models.generateContent({
-            model: 'gemini-3.1-flash-lite',
+            model: 'gemini-3.5-flash-lite',
             ...request,
             config: fallbackConfig,
           });
@@ -143,20 +157,36 @@ export async function extractReceiptWithGemini(params: {
 }): Promise<ExtractedReceiptPayload> {
   const ai = getGeminiClient();
 
-  const promptText = `Você é um extrator estruturado de documentos fiscais, comprovantes PIX e extratos de PIX brasileiros para gestão de obras e imóveis.
-Analise o documento enviado (imagem, PDF de comprovante ou extrato de PIX, XML de NF-e ou descrição) e extraia com precisão os dados em JSON.
-Regras:
-- Se o PDF for um extrato bancário / extrato de PIX com vários lançamentos: liste cada transferência ou pagamento PIX relevante em "items" (com favorecido/descrição técnica em "description", descrição amigável em "simpleDescription", quantity = 1, unitPrice = valor e totalPrice = valor) e defina "totalAmount" como a soma dos pagamentos/saídas PIX do extrato (e "issuerName" como o banco ou principal recebedor).
-- Se houver indicação de "agendamento", "PIX agendado", "programado" ou data futura de liquidação em qualquer lançamento, defina isScheduled = true e preencha scheduledDate (DD/MM/YYYY).
-- Traduza cada item técnico da nota ou lançamento para uma descrição simples e clara para o cliente final em simpleDescription.
-- Formate valores numéricos em reais (ex: 1240.00).
-- Se não houver CNPJ explícito, tente identificar o CPF/CNPJ principal ou retorne "00.000.000/0000-00".
+  const promptText = `Você é um Perito Forense e Extrator Estruturado de Comprovantes PIX, Extratos PIX (PDF/Imagem) e Notas Fiscais brasileiras para auditoria de obras e imóveis.
+Analise profundamente o arquivo ou texto enviado e realize uma investigação forense completa retornando JSON estruturado:
+
+1. DADOS DA TRANSAÇÃO / PIX:
+   - receiptTitle: Título exato exibido no documento (ex: "Comprovante de Transferência PIX", "Extrato Mensal PIX", "Agendamento de PIX", "DANFE NFC-e").
+   - senderName e senderDocument (CPF ou CNPJ de quem enviou o PIX, se visível).
+   - receiverName (issuerName) e receiverDocument (issuerCnpj: CNPJ ou CPF do recebedor/emitente).
+   - documentPersonType: Analise se o PIX/documento envolve uma empresa (**CNPJ**) ou pessoa física (**CPF**), ou **MISTO** (ex: pagador CPF para recebedor CNPJ), ou **NAO_IDENTIFICADO**. Se o recebedor/fornecedor usou CPF em vez de CNPJ, indique "CPF". Se o recebedor possui CNPJ (14 dígitos), indique "CNPJ".
+   - pixKey e pixKeyType (ex: "CNPJ", "CPF", "E-mail", "Telefone", "Chave Aleatória (EVP)", "QR Code / Copia e Cola", "Não identificada").
+   - transactionId: ID da transação / EndToEndId (ex: E004169682026...) ou código de autenticação bancária.
+   - bankName: Nome do banco ou instituição financeira (ex: Nubank, Itaú, Bradesco, Banco do Brasil, Inter, Santander, Caixa, C6, Mercado Pago).
+   - receiptDatetime: Data e hora no formato DD/MM/YYYY às HH:MM.
+   - totalAmount: Valor total em reais (numérico, ex: 1240.00).
+
+2. INVESTIGAÇÃO DE FRAUDE, AGENDAMENTO E EDIÇÃO VISUAL:
+   - isScheduled: true se houver qualquer menção a "agendamento", "PIX agendado", "programado", "a efetivar", "aguardando liquidação" ou data futura.
+   - scheduledDate: DD/MM/YYYY se houver data agendada, caso contrário string vazia.
+   - visualTamperingDetected: true se você detectar indícios de adulteração/edição na imagem ou PDF (ex: fontes diferentes no valor/data/nome, desalinhamento de texto, manchas/borrões ao redor de dígitos, sobreposição de retângulos brancos, valores inconsistentes entre si, E2E falso/truncado, ou layout amador que não condiz com comprovante bancário oficial). False se parecer íntegro e legítimo.
+   - visualTamperingReasons: Lista de observações técnicas sobre a integridade visual/estrutural (ex: ["Tipografia uniforme e alinhamento oficial do banco", "Código E2E compatível com data/hora"] ou ["Desalinhamento de fonte detectado no campo Valor"]).
+   - authenticityConfidence: Nota de 0 a 100 da confiabilidade do comprovante analisado.
+   - forensicSummary: Relatório executivo claro em português explicando o veredito do PIX (se é verdadeiro ou suspeito/falso, se foi feito por CNPJ ou CPF, se está liquidado ou agendado, e análise de integridade visual).
+
+3. EXTRATO COM MÚLTIPLOS LANÇAMENTOS:
+   - Se o PDF/imagem for um extrato com múltiplos PIX, liste cada lançamento relevante em "items" (description, simpleDescription, quantity=1, unitPrice=valor, totalPrice=valor) e defina totalAmount como a soma dos pagamentos PIX relevantes.
 ${params.parsedXmlText ? `\nConteúdo XML sanitizado da NF-e:\n${params.parsedXmlText.slice(0, 12000)}` : ''}
-${params.manualHint ? `\nObservação do usuário: ${params.manualHint}` : ''}`;
+${params.manualHint ? `\nObservação / texto informado pelo usuário: ${params.manualHint}` : ''}`;
 
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
 
-  if (params.fileBuffer && params.mimeType && !params.mimeType.includes('xml')) {
+  if (params.fileBuffer && params.mimeType && !params.mimeType.includes('xml') && !params.mimeType.includes('zip')) {
     const supportedInlineMime =
       params.mimeType === 'image/jpg' ? 'image/jpeg' : params.mimeType;
     parts.push({
@@ -178,17 +208,34 @@ ${params.manualHint ? `\nObservação do usuário: ${params.manualHint}` : ''}`;
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            issuerName: { type: Type.STRING, description: 'Nome ou razão social do emitente/banco/recebedor' },
-            issuerCnpj: { type: Type.STRING, description: 'CNPJ ou CPF formatado' },
-            receiptDatetime: { type: Type.STRING, description: 'Data e hora no formato DD/MM/YYYY às HH:MM' },
-            paymentMethod: { type: Type.STRING, description: 'Forma de pagamento (ex: PIX Liquidado, Extrato PIX, PIX Agendado)' },
-            isScheduled: { type: Type.BOOLEAN, description: 'True se for um PIX ou pagamento agendado não liquidado' },
-            scheduledDate: { type: Type.STRING, description: 'Data prevista do agendamento se houver, ou string vazia' },
-            category: { type: Type.STRING, description: 'Categoria da obra (ex: Hidráulica & Elétrica, Alvenaria, Pintura)' },
-            totalAmount: { type: Type.NUMBER, description: 'Valor total líquido do recibo ou extrato em BRL' },
-            discountAmount: { type: Type.NUMBER, description: 'Valor de desconto em BRL' },
-            docSummary: { type: Type.STRING, description: 'Tipo resumido (ex: Extrato PIX PDF, Cupom Fiscal + PIX)' },
-            rawDetectedText: { type: Type.STRING, description: 'Trechos textuais relevantes encontrados no comprovante ou extrato' },
+            issuerName: { type: Type.STRING },
+            issuerCnpj: { type: Type.STRING },
+            senderName: { type: Type.STRING },
+            senderDocument: { type: Type.STRING },
+            receiverName: { type: Type.STRING },
+            receiverDocument: { type: Type.STRING },
+            documentPersonType: { type: Type.STRING, description: 'CNPJ, CPF, MISTO ou NAO_IDENTIFICADO' },
+            pixKey: { type: Type.STRING },
+            pixKeyType: { type: Type.STRING },
+            transactionId: { type: Type.STRING },
+            receiptTitle: { type: Type.STRING },
+            bankName: { type: Type.STRING },
+            receiptDatetime: { type: Type.STRING },
+            paymentMethod: { type: Type.STRING },
+            isScheduled: { type: Type.BOOLEAN },
+            scheduledDate: { type: Type.STRING },
+            visualTamperingDetected: { type: Type.BOOLEAN },
+            visualTamperingReasons: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            authenticityConfidence: { type: Type.NUMBER },
+            forensicSummary: { type: Type.STRING },
+            category: { type: Type.STRING },
+            totalAmount: { type: Type.NUMBER },
+            discountAmount: { type: Type.NUMBER },
+            docSummary: { type: Type.STRING },
+            rawDetectedText: { type: Type.STRING },
             items: {
               type: Type.ARRAY,
               items: {
@@ -217,35 +264,73 @@ ${params.manualHint ? `\nObservação do usuário: ${params.manualHint}` : ''}`;
     throw new Error(formatGeminiErrorMessage(err));
   }
 
+  const rawPersonType = String(parsed.documentPersonType || '').toUpperCase();
+  const normalizedPersonType: ExtractedReceiptPayload['documentPersonType'] =
+    rawPersonType === 'CNPJ' || rawPersonType === 'CPF' || rawPersonType === 'MISTO'
+      ? rawPersonType
+      : 'NAO_IDENTIFICADO';
+
+  const receiverName = parsed.receiverName || parsed.issuerName || 'Fornecedor Não Identificado';
+  const receiverDoc = parsed.receiverDocument || parsed.issuerCnpj || '00.000.000/0000-00';
+
   return {
-    issuerName: parsed.issuerName || 'Fornecedor Não Identificado',
-    issuerCnpj: parsed.issuerCnpj || '00.000.000/0000-00',
-    receiptDatetime: parsed.receiptDatetime || new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+    issuerName: receiverName,
+    issuerCnpj: receiverDoc,
+    senderName: parsed.senderName || 'Não informado',
+    senderDocument: parsed.senderDocument || 'Não identificado',
+    receiverName,
+    receiverDocument: receiverDoc,
+    documentPersonType: normalizedPersonType,
+    pixKey: parsed.pixKey || 'Não identificada',
+    pixKeyType: parsed.pixKeyType || 'Não identificada',
+    transactionId: parsed.transactionId || 'Não identificado',
+    receiptTitle: parsed.receiptTitle || (parsed.docSummary || 'Comprovante / Extrato PIX'),
+    bankName: parsed.bankName || 'Instituição Bancária',
+    receiptDatetime:
+      parsed.receiptDatetime ||
+      new Date().toLocaleDateString('pt-BR') +
+        ' às ' +
+        new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
     paymentMethod: parsed.paymentMethod || 'PIX',
     isScheduled: Boolean(parsed.isScheduled),
     scheduledDate: parsed.scheduledDate ? parsed.scheduledDate : null,
+    visualTamperingDetected: Boolean(parsed.visualTamperingDetected),
+    visualTamperingReasons: Array.isArray(parsed.visualTamperingReasons) ? parsed.visualTamperingReasons : [],
+    authenticityConfidence:
+      typeof parsed.authenticityConfidence === 'number'
+        ? Math.max(0, Math.min(100, parsed.authenticityConfidence))
+        : Boolean(parsed.isScheduled)
+        ? 45
+        : 92,
+    forensicSummary:
+      parsed.forensicSummary ||
+      'Documento analisado pelo motor de IA e validação determinística antifraude.',
     category: parsed.category || 'Materiais de Obra',
     totalAmount: Number(parsed.totalAmount) || 0,
     discountAmount: Number(parsed.discountAmount) || 0,
-    docSummary: parsed.docSummary || (params.filename ? `Documento (${params.filename})` : 'Comprovante Digitalizado'),
+    docSummary:
+      parsed.docSummary ||
+      parsed.receiptTitle ||
+      (params.filename ? `Documento (${params.filename})` : 'Comprovante Digitalizado'),
     rawDetectedText: parsed.rawDetectedText || '',
-    items: Array.isArray(parsed.items) && parsed.items.length > 0
-      ? parsed.items.map((it) => ({
-          description: it.description || 'Item de obra',
-          simpleDescription: it.simpleDescription || it.description || 'Material ou serviço de obra',
-          quantity: Number(it.quantity) || 1,
-          unitPrice: Number(it.unitPrice) || Number(it.totalPrice) || 0,
-          totalPrice: Number(it.totalPrice) || 0,
-        }))
-      : [
-          {
-            description: parsed.docSummary || 'Serviço / Material de Obra',
-            simpleDescription: 'Material ou serviço de obra auditado',
-            quantity: 1,
-            unitPrice: Number(parsed.totalAmount) || 0,
-            totalPrice: Number(parsed.totalAmount) || 0,
-          },
-        ],
+    items:
+      Array.isArray(parsed.items) && parsed.items.length > 0
+        ? parsed.items.map((it) => ({
+            description: it.description || 'Item / Lançamento PIX',
+            simpleDescription: it.simpleDescription || it.description || 'Material ou pagamento de obra',
+            quantity: Number(it.quantity) || 1,
+            unitPrice: Number(it.unitPrice) || Number(it.totalPrice) || 0,
+            totalPrice: Number(it.totalPrice) || 0,
+          }))
+        : [
+            {
+              description: parsed.receiptTitle || parsed.docSummary || 'Transferência / Comprovante PIX',
+              simpleDescription: `Pagamento via ${parsed.paymentMethod || 'PIX'} para ${receiverName}`,
+              quantity: 1,
+              unitPrice: Number(parsed.totalAmount) || 0,
+              totalPrice: Number(parsed.totalAmount) || 0,
+            },
+          ],
   };
 }
 

@@ -2,20 +2,39 @@ import { Request, Response } from 'express';
 import crypto from 'crypto';
 import JSZip from 'jszip';
 import { db } from '../config/database.ts';
-import { readStoredBuffer } from '../config/storage.ts';
+import {
+  extractAvatarStorageKey,
+  headObjectInStorage,
+  listUserObjectsInStorage,
+  readStoredBuffer,
+  saveExportArchive,
+  toBrowserAvatarUrl,
+} from '../config/storage.ts';
 import { appendAuditTrailLog } from '../services/gamificationService.ts';
 
-export function getDashboardSummary(req: Request, res: Response): void {
+export async function getDashboardSummary(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
 
   const user = db
     .prepare(
       `SELECT id, name, email, role, phone, pix_key, pix_type, professional_doc,
-              report_signature, avatar_url, xp_total, level, level_xp, next_level_xp, streak_days,
+              report_signature, avatar_url, org_name, niche_id, document_number, birth_date,
+              xp_total, level, level_xp, next_level_xp, streak_days,
               saved_month, saved_total, notes_organized
        FROM organizations_users WHERE id = ?`
     )
     .get(userId) as Record<string, unknown>;
+
+  const rawAvatarUrl = (user?.avatar_url as string | null) || '';
+  if (user) {
+    user.avatar_url = toBrowserAvatarUrl(rawAvatarUrl);
+  }
+
+  const avatarKey = extractAvatarStorageKey(rawAvatarUrl) || '';
+  const [storage, avatarHead] = await Promise.all([
+    listUserObjectsInStorage(userId),
+    headObjectInStorage(avatarKey),
+  ]);
 
   const projects = db
     .prepare('SELECT * FROM projects WHERE user_id = ? ORDER BY created_at ASC')
@@ -51,6 +70,18 @@ export function getDashboardSummary(req: Request, res: Response): void {
   const closingCount = isDemoUser
     ? Math.max(82, 80 + receiptStats.approved_count)
     : receiptStats.approved_count;
+
+  const r2StatusLabel = !storage.r2Active
+    ? 'Modo Local'
+    : storage.bucketVerified
+    ? 'Conectado'
+    : 'Verificar R2';
+
+  const r2Detail = !storage.r2Active
+    ? 'Configure R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY e R2_BUCKET_NAME para envio ao R2.'
+    : storage.bucketVerified
+    ? `Bucket "${storage.bucketName}" ativo • ${storage.totalObjects} objeto(s) verificados na Cloudflare R2.`
+    : `Falha ao validar bucket "${storage.bucketName}": ${storage.error || 'verifique permissões.'}`;
 
   res.json({
     user,
@@ -88,9 +119,19 @@ export function getDashboardSummary(req: Request, res: Response): void {
     integrations: [
       { id: 'whatsapp', name: 'Bot WhatsApp', status: 'Conectado', detail: 'O bot está online e pronto para receber comprovantes e áudios.' },
       { id: 'cnpj', name: 'Validador CNPJ', status: 'Ativo', detail: 'Validação determinística de dígitos e status cadastral ativa.' },
-      { id: 'drive', name: 'Google Drive', status: 'Sincronizado', detail: 'Pasta de fechamento contábil sincronizada.' },
+      {
+        id: 'r2',
+        name: 'Cloudflare R2',
+        status: r2StatusLabel,
+        detail: r2Detail,
+      },
       { id: 'pix', name: 'Banco / PIX', status: 'Conectado', detail: 'Detector antifraude de PIX Agendado ativo.' },
     ],
+    storage: {
+      ...storage,
+      avatarVerified: avatarHead.exists,
+      avatarSizeBytes: avatarHead.sizeBytes,
+    },
   });
 }
 
@@ -175,9 +216,11 @@ export async function exportClosingPackage(req: Request, res: Response): Promise
   });
 
   if (format === 'csv') {
+    const csvBuffer = Buffer.from('\uFEFF' + csvHeader + csvRows, 'utf-8');
+    await saveExportArchive(userId, 'fechamento_contabil_dezembro.csv', csvBuffer, 'text/csv; charset=utf-8');
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="fechamento_contabil_dezembro.csv"');
-    res.send('\uFEFF' + csvHeader + csvRows);
+    res.send(csvBuffer);
     return;
   }
 
@@ -205,13 +248,14 @@ export async function exportClosingPackage(req: Request, res: Response): Promise
     .all(userId) as Array<{ file_name: string; storage_key: string }>;
 
   for (const doc of docs) {
-    const buf = readStoredBuffer(doc.storage_key);
+    const buf = await readStoredBuffer(doc.storage_key);
     if (buf) {
       zip.file(`documentos/${doc.file_name}`, buf);
     }
   }
 
   const zipBuffer = await zip.generateAsync({ type: 'nodebuffer' });
+  await saveExportArchive(userId, 'fechamento_contabil_copiloto.zip', zipBuffer, 'application/zip');
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', 'attachment; filename="fechamento_contabil_copiloto.zip"');
   res.send(zipBuffer);
