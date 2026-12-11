@@ -20,6 +20,7 @@ const failedLoginAttempts = new Map<string, { count: number; lockUntil: number }
 
 interface UserRow {
   id: string;
+  uid?: string | null;
   name: string;
   email: string;
   role: string;
@@ -813,4 +814,66 @@ export function logoutUser(req: Request, res: Response): void {
     revokeSessionToken(authHeader.slice(7).trim());
   }
   res.json({ ok: true });
+}
+export async function loginWithGoogleBackend(req: Request, res: Response): Promise<void> {
+  const { email, name, avatarUrl, uid } = (req.body || {}) as {
+    email?: string;
+    name?: string;
+    avatarUrl?: string;
+    uid?: string;
+  };
+
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    res.status(400).json({ error: 'E-mail do Google inválido.' });
+    return;
+  }
+
+  const cleanName = (name || cleanEmail.split('@')[0]).trim();
+  const cleanUid = (uid || crypto.randomUUID()).trim();
+  const cleanAvatar = (avatarUrl || '').trim();
+
+  let user = db
+    .prepare(`SELECT ${USER_SELECT_COLS} FROM organizations_users WHERE LOWER(email) = ? OR uid = ?`)
+    .get(cleanEmail, cleanUid) as UserRow | undefined;
+
+  let isNewUser = false;
+  if (!user) {
+    isNewUser = true;
+    user = createNewUserWorkspace({
+      name: cleanName,
+      email: cleanEmail,
+      phone: '(11) 99999-8888',
+      orgName: `${cleanName.split(' ')[0]} Entidade`,
+      nicheId: 'obras_imoveis',
+      avatarUrl: cleanAvatar,
+    });
+    if (cleanUid) {
+      db.prepare('UPDATE organizations_users SET uid = ? WHERE id = ?').run(cleanUid, user.id);
+      user.uid = cleanUid;
+    }
+  } else {
+    // Update name/avatar if missing
+    if (!user.avatar_url && cleanAvatar) {
+      db.prepare('UPDATE organizations_users SET avatar_url = ? WHERE id = ?').run(cleanAvatar, user.id);
+      user.avatar_url = cleanAvatar;
+    }
+  }
+
+  const token = issueSessionToken(user.id);
+  appendAuditTrailLog({
+    userId: user.id,
+    title: isNewUser ? 'Conta criada via Google Auth' : 'Login validado via Google Auth',
+    detail: `Google Account: ${cleanEmail}`,
+    statusType: 'success',
+    actor: user.name,
+  });
+
+  res.json({
+    token,
+    user: sanitizeUserResponse(user),
+    contactDisplay: cleanEmail,
+    channel: 'email',
+    isNewUser,
+  });
 }

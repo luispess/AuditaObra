@@ -1,13 +1,18 @@
 import crypto from 'crypto';
 
-const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+const DERIVED_FALLBACK_SECRET = crypto
+  .createHash('sha256')
+  .update(
+    `${process.env.GEMINI_API_KEY || ''}:${process.env.VERCEL_PROJECT_ID || ''}:${process.env.APP_URL || ''}:auditaobra-session-key-v2`
+  )
+  .digest('hex');
 const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
 
 const revokedTokenIds = new Set<string>();
 
 function getSigningSecret(): string {
   const envSecret = process.env.SESSION_SECRET?.trim();
-  return envSecret && envSecret.length >= 16 ? envSecret : EPHEMERAL_FALLBACK_SECRET;
+  return envSecret && envSecret.length >= 16 ? envSecret : DERIVED_FALLBACK_SECRET;
 }
 
 export function hashPassword(password: string): string {

@@ -44,6 +44,7 @@ import {
 } from '../controllers/assistantController.ts';
 import {
   getMe,
+  loginWithGoogleBackend,
   loginWithPassword,
   logoutUser,
   registerUser,
@@ -70,6 +71,7 @@ export const apiRouter = Router();
 
 // Public Auth Routes
 apiRouter.post('/auth/login', loginWithPassword);
+apiRouter.post('/auth/google', loginWithGoogleBackend);
 apiRouter.post('/auth/otp/request', requestOtp);
 apiRouter.post('/auth/otp/verify', verifyOtp);
 apiRouter.post('/auth/register', registerUser);

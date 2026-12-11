@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import {
@@ -12,22 +13,29 @@ import {
 } from '@aws-sdk/client-s3';
 
 function resolveStorageDirectories(): { mirrorDir: string; uploadsDir: string } {
-  const localMirror = path.resolve(process.cwd(), 'data', 'r2-local-mirror');
-  const localUploads = path.resolve(process.cwd(), 'data', 'uploads');
-  try {
-    if (!fs.existsSync(localMirror)) {
-      fs.mkdirSync(localMirror, { recursive: true });
+  if (!process.env.VERCEL) {
+    const localMirror = path.resolve(process.cwd(), 'data', 'r2-local-mirror');
+    const localUploads = path.resolve(process.cwd(), 'data', 'uploads');
+    try {
+      if (!fs.existsSync(localMirror)) {
+        fs.mkdirSync(localMirror, { recursive: true });
+      }
+      fs.accessSync(localMirror, fs.constants.W_OK);
+      return { mirrorDir: localMirror, uploadsDir: localUploads };
+    } catch {
+      // fall through to os.tmpdir()
     }
-    fs.accessSync(localMirror, fs.constants.W_OK);
-    return { mirrorDir: localMirror, uploadsDir: localUploads };
-  } catch {
-    const tmpMirror = path.resolve('/tmp', 'r2-local-mirror');
-    const tmpUploads = path.resolve('/tmp', 'uploads');
+  }
+  const tmpMirror = path.resolve(os.tmpdir(), 'r2-local-mirror');
+  const tmpUploads = path.resolve(os.tmpdir(), 'uploads');
+  try {
     if (!fs.existsSync(tmpMirror)) {
       fs.mkdirSync(tmpMirror, { recursive: true });
     }
-    return { mirrorDir: tmpMirror, uploadsDir: tmpUploads };
+  } catch {
+    // ignore
   }
+  return { mirrorDir: tmpMirror, uploadsDir: tmpUploads };
 }
 
 const { mirrorDir: LOCAL_R2_MIRROR_DIR, uploadsDir: LEGACY_UPLOADS_DIR } = resolveStorageDirectories();

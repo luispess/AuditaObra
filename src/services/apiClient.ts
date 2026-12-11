@@ -75,13 +75,48 @@ function buildAuthHeaders(existing?: HeadersInit): Record<string, string> {
   return result;
 }
 
+async function resilientFetch(url: string, options?: RequestInit): Promise<Response> {
+  const targetUrl = resolveApiUrl(url);
+  const isCrossOrigin =
+    /^https?:\/\//i.test(targetUrl) &&
+    typeof window !== 'undefined' &&
+    !targetUrl.startsWith(window.location.origin);
+
+  const fetchOpts: RequestInit = {
+    ...options,
+    credentials: isCrossOrigin ? 'include' : 'same-origin',
+  };
+
+  try {
+    return await fetch(targetUrl, fetchOpts);
+  } catch (firstErr) {
+    // Retry once after brief pause in case the server just restarted or proxy hiccupped
+    await new Promise((r) => setTimeout(r, 400));
+    try {
+      return await fetch(targetUrl, fetchOpts);
+    } catch (secondErr) {
+      const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+      if (!isOnline) {
+        throw new Error('Sem conexão com a internet. Verifique sua rede e tente novamente.');
+      }
+      const rawMsg = secondErr instanceof Error ? secondErr.message : String(firstErr);
+      if (/failed to fetch|networkerror|load failed/i.test(rawMsg)) {
+        throw new Error(
+          'Não foi possível conectar ao servidor da API. Recarregue a página ou tente entrar com sua conta Google.'
+        );
+      }
+      throw secondErr;
+    }
+  }
+}
+
 export async function apiRequest<T>(url: string, options?: RequestInit): Promise<T> {
   const headers = buildAuthHeaders(options?.headers);
   if (!(options?.body instanceof FormData) && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
 
-  const res = await fetch(resolveApiUrl(url), {
+  const res = await resilientFetch(url, {
     ...options,
     headers,
   });
@@ -97,7 +132,11 @@ export async function apiRequest<T>(url: string, options?: RequestInit): Promise
   if (!res.ok) {
     let message = `Erro HTTP ${res.status}`;
     if (looksLikeHtml) {
-      message = `O servidor retornou uma resposta inesperada (HTTP ${res.status}) ao processar a solicitação. Tente novamente.`;
+      if (rawText.includes('__cookie_check') || rawText.includes('_aistudio-iframe')) {
+        message = 'Sessão do preview expirada. Recarregue a página para renovar a autenticação.';
+      } else {
+        message = `O servidor retornou uma resposta inesperada (HTTP ${res.status}). Recarregue a página e tente novamente.`;
+      }
     } else if (rawText) {
       try {
         const errBody = JSON.parse(rawText) as { error?: string };
@@ -110,6 +149,9 @@ export async function apiRequest<T>(url: string, options?: RequestInit): Promise
   }
 
   if (looksLikeHtml) {
+    if (rawText.includes('__cookie_check') || rawText.includes('_aistudio-iframe')) {
+      throw new Error('Sessão do preview expirada. Recarregue a página para renovar a autenticação.');
+    }
     throw new Error('O servidor retornou HTML em vez de JSON. Atualize a página e tente novamente.');
   }
 

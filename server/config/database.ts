@@ -1,26 +1,40 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { hashPassword } from '../services/authService.ts';
 
 function resolveDataDirectory(): string {
   if (process.env.SQLITE_DB_DIR) {
     const custom = path.resolve(process.env.SQLITE_DB_DIR);
-    if (!fs.existsSync(custom)) {
-      fs.mkdirSync(custom, { recursive: true });
+    try {
+      if (!fs.existsSync(custom)) {
+        fs.mkdirSync(custom, { recursive: true });
+      }
+      fs.accessSync(custom, fs.constants.W_OK);
+      return custom;
+    } catch {
+      // fallback to local/tmp if custom SQLITE_DB_DIR is not writable (e.g. /data EACCES)
     }
-    return custom;
   }
 
-  const workspaceDataDir = path.resolve(process.cwd(), 'data');
-  try {
-    if (!fs.existsSync(workspaceDataDir)) {
-      fs.mkdirSync(workspaceDataDir, { recursive: true });
+  // Try local data directory in current working directory (skipped on read-only serverless fs)
+  if (!process.env.VERCEL) {
+    try {
+      const workspaceDataDir = path.resolve(process.cwd(), 'data');
+      if (!fs.existsSync(workspaceDataDir)) {
+        fs.mkdirSync(workspaceDataDir, { recursive: true });
+      }
+      fs.accessSync(workspaceDataDir, fs.constants.W_OK);
+      return workspaceDataDir;
+    } catch {
+      // fall through to OS temp directory
     }
-    fs.accessSync(workspaceDataDir, fs.constants.W_OK);
-    return workspaceDataDir;
-  } catch {
-    const tmpDataDir = path.resolve('/tmp', 'data');
+  }
+
+  // Fallback to OS temp dir (/tmp/copiloto_data) which is writable in Cloud Run & Vercel
+  const tmpDataDir = path.resolve(os.tmpdir(), 'copiloto_data');
+  try {
     if (!fs.existsSync(tmpDataDir)) {
       fs.mkdirSync(tmpDataDir, { recursive: true });
     }
@@ -30,10 +44,12 @@ function resolveDataDirectory(): string {
       try {
         fs.copyFileSync(seedDbPath, targetDbPath);
       } catch {
-        // ignore copy failure
+        // ignore seed copy failure
       }
     }
     return tmpDataDir;
+  } catch {
+    return os.tmpdir();
   }
 }
 

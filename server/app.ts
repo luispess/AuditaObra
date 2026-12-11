@@ -1,0 +1,95 @@
+import express, { Express, Request, Response, NextFunction } from 'express';
+import { initDatabase } from './config/database.ts';
+import { logStorageInitialization } from './config/storage.ts';
+import { apiRouter } from './routes/api.ts';
+
+let cachedApiApp: Express | null = null;
+let initialized = false;
+
+export function ensureBackendInitialized(): void {
+  if (!initialized) {
+    initDatabase();
+    logStorageInitialization();
+    initialized = true;
+  }
+}
+
+export function isAllowedOrigin(origin?: string): boolean {
+  if (!origin) return false;
+  const normalized = origin.replace(/\/+$/, '');
+  const appUrl = process.env.APP_URL?.replace(/\/+$/, '') || '';
+  if (appUrl && normalized === appUrl) return true;
+  if (
+    normalized === 'https://localhost' ||
+    normalized === 'http://localhost' ||
+    normalized === 'capacitor://localhost' ||
+    /^http:\/\/localhost:\d+$/.test(normalized) ||
+    /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(normalized) ||
+    /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(normalized)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function createBaseApp(): Express {
+  ensureBackendInitialized();
+
+  const app = express();
+
+  app.use((req, _res, next) => {
+    // Vercel Serverless Functions may pre-parse JSON/form bodies before Express runs
+    if (req.body !== undefined && typeof req.body === 'object' && !(req as unknown as { _body?: boolean })._body) {
+      (req as unknown as { _body?: boolean })._body = true;
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '4mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '4mb' }));
+
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && isAllowedOrigin(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true, timestamp: new Date().toISOString() });
+  });
+
+  app.use('/api', apiRouter);
+
+  // Never allow unmatched /api/* requests to fall through to Vite / SPA HTML
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Endpoint da API não encontrado.' });
+  });
+
+  // Error handler for Multer / route errors
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    const status =
+      err.message.includes('Tipo de arquivo') || err.message.includes('File too large') ? 400 : 500;
+    res.status(status).json({ error: err.message || 'Erro interno do servidor.' });
+  });
+
+  return app;
+}
+
+export function getApiApp(): Express {
+  if (!cachedApiApp) {
+    cachedApiApp = createBaseApp();
+  }
+  return cachedApiApp;
+}
