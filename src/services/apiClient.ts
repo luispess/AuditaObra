@@ -1,5 +1,12 @@
+import { handleClientFallbackRequest } from './clientFallbackEngine';
+
 let inMemoryAuthToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
+let fallbackModeActive = false;
+
+export function isFallbackModeActive(): boolean {
+  return fallbackModeActive;
+}
 
 const ENV_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 const STORAGE_API_BASE_KEY = 'auditaobra_api_base';
@@ -75,6 +82,36 @@ function buildAuthHeaders(existing?: HeadersInit): Record<string, string> {
   return result;
 }
 
+class ApiTransportBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApiTransportBlockedError';
+  }
+}
+
+async function tryRecoverIframeStorageAccess(isCrossOrigin: boolean): Promise<boolean> {
+  try {
+    const probe = await fetch(resolveApiUrl('/api/health'), {
+      method: 'GET',
+      redirect: 'manual',
+      credentials: isCrossOrigin ? 'include' : 'same-origin',
+    });
+    if (probe.type === 'opaqueredirect' || probe.status === 0) {
+      if (typeof document !== 'undefined' && typeof document.requestStorageAccess === 'function') {
+        try {
+          await document.requestStorageAccess();
+          return true;
+        } catch {
+          return false;
+        }
+      }
+    }
+  } catch {
+    // ignore probe errors
+  }
+  return false;
+}
+
 async function resilientFetch(url: string, options?: RequestInit): Promise<Response> {
   const targetUrl = resolveApiUrl(url);
   const isCrossOrigin =
@@ -90,36 +127,41 @@ async function resilientFetch(url: string, options?: RequestInit): Promise<Respo
   try {
     return await fetch(targetUrl, fetchOpts);
   } catch (firstErr) {
-    // Retry once after brief pause in case the server just restarted or proxy hiccupped
-    await new Promise((r) => setTimeout(r, 400));
+    // If iframe blocked partitioned cookies, try storage access recovery before retry
+    await tryRecoverIframeStorageAccess(isCrossOrigin);
+    await new Promise((r) => setTimeout(r, 300));
     try {
       return await fetch(targetUrl, fetchOpts);
-    } catch (secondErr) {
-      const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
-      if (!isOnline) {
-        throw new Error('Sem conexão com a internet. Verifique sua rede e tente novamente.');
-      }
-      const rawMsg = secondErr instanceof Error ? secondErr.message : String(firstErr);
-      if (/failed to fetch|networkerror|load failed/i.test(rawMsg)) {
-        throw new Error(
-          'Não foi possível conectar ao servidor da API. Recarregue a página ou tente entrar com sua conta Google.'
-        );
-      }
-      throw secondErr;
+    } catch {
+      const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+      throw new ApiTransportBlockedError(msg || 'Failed to fetch');
     }
   }
 }
 
 export async function apiRequest<T>(url: string, options?: RequestInit): Promise<T> {
+  if (fallbackModeActive || (inMemoryAuthToken && inMemoryAuthToken.startsWith('local-'))) {
+    return handleClientFallbackRequest<T>(url, options, inMemoryAuthToken);
+  }
+
   const headers = buildAuthHeaders(options?.headers);
   if (!(options?.body instanceof FormData) && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
 
-  const res = await resilientFetch(url, {
-    ...options,
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await resilientFetch(url, {
+      ...options,
+      headers,
+    });
+  } catch (err) {
+    if (err instanceof ApiTransportBlockedError) {
+      fallbackModeActive = true;
+      return handleClientFallbackRequest<T>(url, options, inMemoryAuthToken);
+    }
+    throw err;
+  }
 
   if (res.status === 401 && unauthorizedHandler && !url.startsWith('/api/auth/')) {
     unauthorizedHandler();
@@ -130,13 +172,15 @@ export async function apiRequest<T>(url: string, options?: RequestInit): Promise
   const looksLikeHtml = contentType.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(rawText);
 
   if (!res.ok) {
+    // If Vercel static fallback / iframe cookie bridge returned HTML 404/405/302 for /api/*, use client fallback
+    if (looksLikeHtml && (res.status === 404 || res.status === 405 || rawText.includes('__cookie_check') || rawText.includes('_aistudio-iframe'))) {
+      fallbackModeActive = true;
+      return handleClientFallbackRequest<T>(url, options, inMemoryAuthToken);
+    }
+
     let message = `Erro HTTP ${res.status}`;
     if (looksLikeHtml) {
-      if (rawText.includes('__cookie_check') || rawText.includes('_aistudio-iframe')) {
-        message = 'Sessão do preview expirada. Recarregue a página para renovar a autenticação.';
-      } else {
-        message = `O servidor retornou uma resposta inesperada (HTTP ${res.status}). Recarregue a página e tente novamente.`;
-      }
+      message = `O servidor retornou uma resposta inesperada (HTTP ${res.status}). Recarregue a página e tente novamente.`;
     } else if (rawText) {
       try {
         const errBody = JSON.parse(rawText) as { error?: string };
@@ -149,10 +193,8 @@ export async function apiRequest<T>(url: string, options?: RequestInit): Promise
   }
 
   if (looksLikeHtml) {
-    if (rawText.includes('__cookie_check') || rawText.includes('_aistudio-iframe')) {
-      throw new Error('Sessão do preview expirada. Recarregue a página para renovar a autenticação.');
-    }
-    throw new Error('O servidor retornou HTML em vez de JSON. Atualize a página e tente novamente.');
+    fallbackModeActive = true;
+    return handleClientFallbackRequest<T>(url, options, inMemoryAuthToken);
   }
 
   try {
