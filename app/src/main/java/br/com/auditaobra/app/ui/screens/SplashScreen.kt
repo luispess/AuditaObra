@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.auditaobra.app.R
+import br.com.auditaobra.app.data.model.LegalDocType
 import br.com.auditaobra.app.data.model.NICHES_CATALOG
 import br.com.auditaobra.app.ui.theme.*
 
@@ -34,6 +35,7 @@ import br.com.auditaobra.app.ui.theme.*
 fun SplashScreen(
     onLoginDemo: () -> Unit,
     onLoginCustom: (name: String, email: String, phone: String, nicheId: String) -> Unit,
+    onOpenLegalDoc: (LegalDocType) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedNicheId by remember { mutableStateOf("obras_imoveis") }
@@ -313,6 +315,48 @@ fun SplashScreen(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(
+                    onClick = { onOpenLegalDoc(LegalDocType.PRIVACY_POLICY) },
+                    modifier = Modifier.testTag("splash_privacy_policy_link")
+                ) {
+                    Text(
+                        text = "Política de Privacidade",
+                        color = EmeraldBrand,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Text(
+                    text = "•",
+                    color = SlateMuted,
+                    fontSize = 12.sp
+                )
+                TextButton(
+                    onClick = { onOpenLegalDoc(LegalDocType.TERMS_OF_USE) },
+                    modifier = Modifier.testTag("splash_terms_of_use_link")
+                ) {
+                    Text(
+                        text = "Termos de Uso",
+                        color = EmeraldBrand,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Text(
+                text = "audit-mu-six.vercel.app",
+                color = SlateMuted,
+                fontSize = 11.sp
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
         }

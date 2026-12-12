@@ -32,6 +32,9 @@ class AuditaObraViewModel(
     private val _showUploadModal = MutableStateFlow(false)
     val showUploadModal: StateFlow<Boolean> = _showUploadModal.asStateFlow()
 
+    private val _activeLegalDoc = MutableStateFlow<LegalDocType?>(null)
+    val activeLegalDoc: StateFlow<LegalDocType?> = _activeLegalDoc.asStateFlow()
+
     val currentUser: StateFlow<AuthUser?> = repository.currentUser
     val projects: StateFlow<List<ProjectItem>> = repository.projects
     val activeProjectId: StateFlow<String> = repository.activeProjectId
@@ -48,6 +51,14 @@ class AuditaObraViewModel(
 
     fun selectTab(tab: AppTab) {
         _currentTab.value = tab
+    }
+
+    fun openLegalDoc(docType: LegalDocType) {
+        _activeLegalDoc.value = docType
+    }
+
+    fun closeLegalDoc() {
+        _activeLegalDoc.value = null
     }
 
     fun showToast(msg: String) {

@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
 
                 val showNewProjectModal by viewModel.showNewProjectModal.collectAsState()
                 val showUploadModal by viewModel.showUploadModal.collectAsState()
+                val activeLegalDoc by viewModel.activeLegalDoc.collectAsState()
                 val toastMessage by viewModel.toastMessage.collectAsState()
 
                 // Toast observer
@@ -56,17 +57,30 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Handle back press
-                BackHandler(enabled = currentTab != AppTab.DASHBOARD && user != null) {
+                // Handle back press for legal screen or non-dashboard tabs
+                BackHandler(enabled = activeLegalDoc != null) {
+                    viewModel.closeLegalDoc()
+                }
+
+                BackHandler(enabled = activeLegalDoc == null && currentTab != AppTab.DASHBOARD && user != null) {
                     viewModel.selectTab(AppTab.DASHBOARD)
                 }
 
-                if (user == null) {
+                val currentLegal = activeLegalDoc
+                if (currentLegal != null) {
+                    LegalDocumentScreen(
+                        docType = currentLegal,
+                        onSwitchDoc = { viewModel.openLegalDoc(it) },
+                        onBack = { viewModel.closeLegalDoc() },
+                        onToast = { viewModel.showToast(it) }
+                    )
+                } else if (user == null) {
                     SplashScreen(
                         onLoginDemo = { viewModel.loginDemo() },
                         onLoginCustom = { name, email, phone, nicheId ->
                             viewModel.login(name, email, phone, nicheId)
-                        }
+                        },
+                        onOpenLegalDoc = { viewModel.openLegalDoc(it) }
                     )
                 } else {
                     val openAlertsCount = alerts.count { it.status == "ABERTO" }
@@ -152,6 +166,7 @@ class MainActivity : ComponentActivity() {
                                     onSaveProfile = { name, role, phone, pixKey, pixType, profDoc, sig, nicheId ->
                                         viewModel.updateProfile(name, role, phone, pixKey, pixType, profDoc, sig, nicheId)
                                     },
+                                    onOpenLegalDoc = { viewModel.openLegalDoc(it) },
                                     onLogout = { viewModel.logout() }
                                 )
                             }

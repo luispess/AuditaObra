@@ -20,6 +20,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.auditaobra.app.data.model.AuthUser
+import br.com.auditaobra.app.data.model.LegalContentCatalog
+import br.com.auditaobra.app.data.model.LegalDocType
 import br.com.auditaobra.app.data.model.NICHES_CATALOG
 import br.com.auditaobra.app.data.model.getNicheById
 import br.com.auditaobra.app.ui.theme.*
@@ -37,6 +39,7 @@ fun ProfileScreen(
         reportSignature: String,
         nicheId: String
     ) -> Unit,
+    onOpenLegalDoc: (LegalDocType) -> Unit = {},
     onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -290,6 +293,119 @@ fun ProfileScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Legal & Privacy Card
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = CardBg,
+            shadowElevation = 2.dp,
+            border = ButtonDefaults.outlinedButtonBorder.copy(brush = androidx.compose.ui.graphics.SolidColor(BorderSubtle)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Text(
+                    text = "PRIVACIDADE & DOCUMENTOS LEGAIS",
+                    color = SlateMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = "Domínio oficial: ${LegalContentCatalog.PRIMARY_DOMAIN}",
+                    color = EmeraldDeep,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { onOpenLegalDoc(LegalDocType.PRIVACY_POLICY) }
+                        .padding(vertical = 8.dp)
+                        .testTag("profile_privacy_policy_button")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.PrivacyTip,
+                            contentDescription = null,
+                            tint = EmeraldDeep,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Política de Privacidade",
+                                fontWeight = FontWeight.Bold,
+                                color = SlateDark,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "LGPD, Google Cloud OAuth e uso de dados",
+                                color = SlateMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = SlateMuted
+                    )
+                }
+
+                HorizontalDivider(color = BorderSubtle)
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { onOpenLegalDoc(LegalDocType.TERMS_OF_USE) }
+                        .padding(vertical = 8.dp)
+                        .testTag("profile_terms_of_use_button")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Gavel,
+                            contentDescription = null,
+                            tint = EmeraldDeep,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Termos de Uso",
+                                fontWeight = FontWeight.Bold,
+                                color = SlateDark,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "Condições de uso, auditoria IA e responsabilidades",
+                                color = SlateMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = SlateMuted
+                    )
                 }
             }
         }
