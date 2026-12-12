@@ -1,27 +1,33 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
-import { db } from '../config/database.ts';
+import { execute, queryAll, queryOne } from '../config/database.ts';
 import { readStoredBuffer, saveDigitalSealToR2 } from '../config/storage.ts';
 import { appendAuditTrailLog, awardUserXpAndChallenge } from '../services/gamificationService.ts';
 
-export function getGamificationProfile(req: Request, res: Response): void {
+export async function getGamificationProfile(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
 
-  const user = db
-    .prepare(
+  const [user, rulesRow, referrals] = await Promise.all([
+    queryOne<Record<string, unknown>>(
       `SELECT id, name, role, xp_total, level, level_xp, next_level_xp, streak_days,
               saved_month, saved_total, hours_saved, notes_organized, referral_code
-       FROM organizations_users WHERE id = ?`
-    )
-    .get(userId) as Record<string, unknown>;
+       FROM organizations_users WHERE id = $1`,
+      [userId]
+    ),
+    queryOne<{ badges_json: string; challenges_json: string; rewards_json: string }>(
+      'SELECT badges_json, challenges_json, rewards_json FROM org_rules_and_badges WHERE user_id = $1',
+      [userId]
+    ),
+    queryAll(
+      'SELECT * FROM referrals WHERE user_id = $1 ORDER BY created_at DESC',
+      [userId]
+    ),
+  ]);
 
-  const rulesRow = db
-    .prepare('SELECT badges_json, challenges_json, rewards_json FROM org_rules_and_badges WHERE user_id = ?')
-    .get(userId) as { badges_json: string; challenges_json: string; rewards_json: string };
-
-  const referrals = db
-    .prepare('SELECT * FROM referrals WHERE user_id = ? ORDER BY created_at DESC')
-    .all(userId);
+  if (!user || !rulesRow) {
+    res.status(404).json({ error: 'Perfil de gamificação não encontrado.' });
+    return;
+  }
 
   const isDemoUser = userId === '550e8400-e29b-41d4-a716-446655440000';
   const badges = JSON.parse(rulesRow.badges_json) as Array<{ unlocked: boolean }>;
@@ -29,7 +35,7 @@ export function getGamificationProfile(req: Request, res: Response): void {
   const totalBadgesCount = isDemoUser ? badges.length + 6 : badges.length;
 
   const levelXp = Number(user.level_xp);
-  const nextLevelXp = Number(user.next_level_xp);
+  const nextLevelXp = Math.max(1, Number(user.next_level_xp));
   const xpPercent = Math.min(100, Math.round((levelXp / nextLevelXp) * 100));
 
   const ranking = [
@@ -71,7 +77,7 @@ export function getGamificationProfile(req: Request, res: Response): void {
   });
 }
 
-export function createReferral(req: Request, res: Response): void {
+export async function createReferral(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
   const { colleagueName, colleagueContact } = req.body as {
     colleagueName?: string;
@@ -83,21 +89,28 @@ export function createReferral(req: Request, res: Response): void {
     return;
   }
 
-  const user = db
-    .prepare('SELECT referral_code FROM organizations_users WHERE id = ?')
-    .get(userId) as { referral_code: string };
+  const user = await queryOne<{ referral_code: string }>(
+    'SELECT referral_code FROM organizations_users WHERE id = $1',
+    [userId]
+  );
+
+  if (!user) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
 
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
 
-  db.prepare(`
-    INSERT INTO referrals (id, user_id, colleague_name, colleague_contact, referral_code, xp_awarded, created_at)
-    VALUES (?, ?, ?, ?, ?, 200, ?)
-  `).run(id, userId, colleagueName.trim(), colleagueContact.trim(), user.referral_code, now);
+  await execute(
+    `INSERT INTO referrals (id, user_id, colleague_name, colleague_contact, referral_code, xp_awarded, created_at)
+     VALUES ($1, $2, $3, $4, $5, 200, $6)`,
+    [id, userId, colleagueName.trim(), colleagueContact.trim(), user.referral_code, now]
+  );
 
-  awardUserXpAndChallenge(userId, 200);
+  await awardUserXpAndChallenge(userId, 200);
 
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId,
     title: `Indicação registrada para ${colleagueName.trim()}`,
     detail: `Código ${user.referral_code} • +200 XP creditados`,

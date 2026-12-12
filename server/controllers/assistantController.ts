@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
-import { db } from '../config/database.ts';
+import { execute, queryAll, queryOne } from '../config/database.ts';
 import { saveExportArchive } from '../config/storage.ts';
 import {
   generateAssistantDraft,
@@ -33,27 +33,32 @@ export async function generateAssistantDocument(req: Request, res: Response): Pr
     customPrompt?: string;
   };
 
-  const project = (
-    projectId
-      ? db.prepare('SELECT * FROM projects WHERE id = ? AND user_id = ?').get(projectId, userId)
-      : db.prepare('SELECT * FROM projects WHERE user_id = ? ORDER BY created_at ASC LIMIT 1').get(userId)
-  ) as { id: string; name: string; client_name: string } | undefined;
+  const project = projectId
+    ? await queryOne<{ id: string; name: string; client_name: string }>(
+        'SELECT id, name, client_name FROM projects WHERE id = $1 AND user_id = $2',
+        [projectId, userId]
+      )
+    : await queryOne<{ id: string; name: string; client_name: string }>(
+        'SELECT id, name, client_name FROM projects WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1',
+        [userId]
+      );
 
   if (!project) {
     res.status(404).json({ error: 'Projeto não encontrado.' });
     return;
   }
 
-  let projectReceipts = db
-    .prepare("SELECT * FROM receipts WHERE project_id = ? AND user_id = ? AND status != 'REJEITADO'")
-    .all(project.id, userId) as Array<{
+  let projectReceipts = await queryAll<{
     id: string;
     short_code: string;
     issuer_name: string;
     total_amount: number;
     category: string;
     status: string;
-  }>;
+  }>(
+    "SELECT id, short_code, issuer_name, total_amount, category, status FROM receipts WHERE project_id = $1 AND user_id = $2 AND status != 'REJEITADO'",
+    [project.id, userId]
+  );
 
   if (Array.isArray(receiptIds) && receiptIds.length > 0) {
     const idSet = new Set(receiptIds);
@@ -61,25 +66,31 @@ export async function generateAssistantDocument(req: Request, res: Response): Pr
   }
 
   if (omitPendingAlerts) {
-    const openAlertReceiptIds = new Set(
-      (
-        db
-          .prepare("SELECT DISTINCT receipt_id FROM audit_alerts WHERE project_id = ? AND status = 'ABERTO'")
-          .all(project.id) as Array<{ receipt_id: string }>
-      ).map((x) => x.receipt_id)
+    const openRows = await queryAll<{ receipt_id: string }>(
+      "SELECT DISTINCT receipt_id FROM audit_alerts WHERE project_id = $1 AND status = 'ABERTO'",
+      [project.id]
     );
-    const filtered = projectReceipts.filter((r) => !openAlertReceiptIds.has(r.id) || r.status === 'APROVADO');
+    const openAlertReceiptIds = new Set(openRows.map((x) => x.receipt_id));
+    const filtered = projectReceipts.filter(
+      (r) => !openAlertReceiptIds.has(r.id) || r.status === 'APROVADO'
+    );
     if (filtered.length > 0 || (Array.isArray(receiptIds) && receiptIds.length > 0)) {
       projectReceipts = filtered;
     }
   }
 
-  const enrichedReceipts = projectReceipts.map((r) => {
-    const items = db
-      .prepare('SELECT description, simple_description, total_price FROM receipt_items WHERE receipt_id = ?')
-      .all(r.id) as Array<{ description: string; simple_description: string; total_price: number }>;
-    return { ...r, items };
-  });
+  const enrichedReceipts = await Promise.all(
+    projectReceipts.map(async (r) => {
+      const items = await queryAll<{
+        description: string;
+        simple_description: string;
+        total_price: number;
+      }>('SELECT description, simple_description, total_price FROM receipt_items WHERE receipt_id = $1', [
+        r.id,
+      ]);
+      return { ...r, items };
+    })
+  );
 
   try {
     const draft = await generateAssistantDraft({
@@ -129,7 +140,7 @@ export async function transcribeAssistantAudio(req: Request, res: Response): Pro
   }
 }
 
-export function sendAssistantMessage(req: Request, res: Response): void {
+export async function sendAssistantMessage(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
   const {
     projectId,
@@ -158,11 +169,15 @@ export function sendAssistantMessage(req: Request, res: Response): void {
     return;
   }
 
-  const project = (
-    projectId
-      ? db.prepare('SELECT id, name, client_name FROM projects WHERE id = ? AND user_id = ?').get(projectId, userId)
-      : db.prepare('SELECT id, name, client_name FROM projects WHERE user_id = ? ORDER BY created_at ASC LIMIT 1').get(userId)
-  ) as { id: string; name: string; client_name: string } | undefined;
+  const project = projectId
+    ? await queryOne<{ id: string; name: string; client_name: string }>(
+        'SELECT id, name, client_name FROM projects WHERE id = $1 AND user_id = $2',
+        [projectId, userId]
+      )
+    : await queryOne<{ id: string; name: string; client_name: string }>(
+        'SELECT id, name, client_name FROM projects WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1',
+        [userId]
+      );
 
   if (!project) {
     res.status(404).json({ error: 'Projeto não encontrado.' });
@@ -190,28 +205,29 @@ export function sendAssistantMessage(req: Request, res: Response): void {
   const title = `${dateLabel} • ${titlePrefix} ${isDraft ? 'salva' : scheduledFor ? 'agendada' : 'enviada'} p/ ${targetRecipient}`;
   const id = crypto.randomUUID();
 
-  db.prepare(`
-    INSERT INTO assistant_messages (
+  await execute(
+    `INSERT INTO assistant_messages (
       id, user_id, project_id, template_key, tone, channel, recipient_name, title,
       body_text, attached_receipt_ids, status, scheduled_for, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    id,
-    userId,
-    project.id,
-    templateKey,
-    tone,
-    channel,
-    targetRecipient,
-    title,
-    bodyText.trim(),
-    JSON.stringify(attachedReceiptIds),
-    statusLabel,
-    scheduledFor || null,
-    now.toISOString()
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [
+      id,
+      userId,
+      project.id,
+      templateKey,
+      tone,
+      channel,
+      targetRecipient,
+      title,
+      bodyText.trim(),
+      JSON.stringify(attachedReceiptIds),
+      statusLabel,
+      scheduledFor || null,
+      now.toISOString(),
+    ]
   );
 
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId,
     projectId: project.id,
     title,
@@ -221,39 +237,46 @@ export function sendAssistantMessage(req: Request, res: Response): void {
   });
 
   if (!isDraft) {
-    awardUserXpAndChallenge(userId, 30, 'c3');
+    await awardUserXpAndChallenge(userId, 30, 'c3');
   }
 
-  const saved = db.prepare('SELECT * FROM assistant_messages WHERE id = ?').get(id);
+  const saved = await queryOne('SELECT * FROM assistant_messages WHERE id = $1', [id]);
   res.status(201).json({ message: saved });
 }
 
-export function getAssistantHistory(req: Request, res: Response): void {
+export async function getAssistantHistory(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
   const projectId = req.query.projectId as string | undefined;
 
-  const projects = db
-    .prepare('SELECT id, name, client_name, audited_total, budget_total FROM projects WHERE user_id = ? ORDER BY created_at ASC')
-    .all(userId) as Array<{ id: string; name: string; client_name: string; audited_total: number; budget_total: number }>;
+  const [projects, history] = await Promise.all([
+    queryAll<{
+      id: string;
+      name: string;
+      client_name: string;
+      audited_total: number;
+      budget_total: number;
+    }>(
+      'SELECT id, name, client_name, audited_total, budget_total FROM projects WHERE user_id = $1 ORDER BY created_at ASC',
+      [userId]
+    ),
+    queryAll('SELECT * FROM assistant_messages WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20', [
+      userId,
+    ]),
+  ]);
 
   const activeProject =
     (projectId && projects.find((p) => p.id === projectId)) || projects[0] || null;
 
   const receipts = activeProject
-    ? (db
-        .prepare(
-          `SELECT r.id, r.short_code, r.issuer_name, r.total_amount, r.status, r.cnpj_status, r.is_scheduled,
-                  (SELECT COUNT(*) FROM audit_alerts a WHERE a.receipt_id = r.id AND a.status = 'ABERTO') as open_alerts_count
-           FROM receipts r
-           WHERE r.project_id = ? AND r.user_id = ? AND r.status != 'REJEITADO'
-           ORDER BY r.created_at DESC`
-        )
-        .all(activeProject.id, userId) as Array<Record<string, unknown>>)
+    ? await queryAll<Record<string, unknown>>(
+        `SELECT r.id, r.short_code, r.issuer_name, r.total_amount, r.status, r.cnpj_status, r.is_scheduled,
+                CAST((SELECT COUNT(*) FROM audit_alerts a WHERE a.receipt_id = r.id AND a.status = 'ABERTO') AS INTEGER) AS open_alerts_count
+         FROM receipts r
+         WHERE r.project_id = $1 AND r.user_id = $2 AND r.status != 'REJEITADO'
+         ORDER BY r.created_at DESC`,
+        [activeProject.id, userId]
+      )
     : [];
-
-  const history = db
-    .prepare('SELECT * FROM assistant_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 20')
-    .all(userId);
 
   res.json({
     projects,

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { db } from '../config/database.ts';
+import { queryAll, queryOne } from '../config/database.ts';
 
 export interface ReceiptItemInput {
   id?: string;
@@ -433,13 +433,13 @@ export function validateItemsSumDeterministic(
 /**
  * Deterministic price deviation audit against regional construction material benchmarks.
  */
-export function evaluatePriceBenchmarksDeterministic(
+export async function evaluatePriceBenchmarksDeterministic(
   items: ReceiptItemInput[],
   thresholdPct: number
-): { auditedItems: AuditedItemResult[]; overpriceAlerts: DeterministicAlertOutput[] } {
-  const benchmarks = db
-    .prepare('SELECT keyword, reference_price, unit_label FROM regional_price_benchmarks')
-    .all() as Array<{ keyword: string; reference_price: number; unit_label: string }>;
+): Promise<{ auditedItems: AuditedItemResult[]; overpriceAlerts: DeterministicAlertOutput[] }> {
+  const benchmarks = await queryAll<{ keyword: string; reference_price: number; unit_label: string }>(
+    'SELECT keyword, reference_price, unit_label FROM regional_price_benchmarks'
+  );
 
   const overpriceAlerts: DeterministicAlertOutput[] = [];
   const auditedItems: AuditedItemResult[] = items.map((item) => {
@@ -490,7 +490,7 @@ export function evaluatePriceBenchmarksDeterministic(
   return { auditedItems, overpriceAlerts };
 }
 
-export function runFullForensicAudit(params: {
+export async function runFullForensicAudit(params: {
   userId: string;
   receiptId: string;
   projectName: string;
@@ -509,13 +509,13 @@ export function runFullForensicAudit(params: {
   rules: AuditRuleSet;
   tamperingFindings?: string[];
   aiSuspiciousTampering?: boolean;
-}): {
+}): Promise<{
   alerts: DeterministicAlertOutput[];
   auditedItems: AuditedItemResult[];
   cnpjStatus: string;
   cnaeValid: number;
   isScheduled: number;
-} {
+}> {
   const alerts: DeterministicAlertOutput[] = [];
 
   // 0. Image / PDF editing / tampering check
@@ -536,14 +536,15 @@ export function runFullForensicAudit(params: {
 
   // 1. Duplicate check (SHA-256 file hash or semantic hash)
   if (params.rules.detect_duplicate_notes !== 0) {
-    const duplicate = db
-      .prepare(
-        `SELECT short_code, issuer_name, receipt_datetime FROM receipts
-         WHERE user_id = ? AND id != ? AND (file_hash = ? OR semantic_hash = ?) LIMIT 1`
-      )
-      .get(params.userId, params.receiptId, params.fileHash, params.semanticHash) as
-      | { short_code: string; issuer_name: string; receipt_datetime: string }
-      | undefined;
+    const duplicate = await queryOne<{
+      short_code: string;
+      issuer_name: string;
+      receipt_datetime: string;
+    }>(
+      `SELECT short_code, issuer_name, receipt_datetime FROM receipts
+       WHERE user_id = $1 AND id != $2 AND (file_hash = $3 OR semantic_hash = $4) LIMIT 1`,
+      [params.userId, params.receiptId, params.fileHash, params.semanticHash]
+    );
 
     if (duplicate) {
       alerts.push({
@@ -625,7 +626,7 @@ export function runFullForensicAudit(params: {
 
   // 6. Regional price deviation check
   const threshold = params.rules.alert_overprice_above_10 ? params.rules.overprice_threshold_pct : 9999;
-  const priceEval = evaluatePriceBenchmarksDeterministic(params.items, threshold);
+  const priceEval = await evaluatePriceBenchmarksDeterministic(params.items, threshold);
   alerts.push(...priceEval.overpriceAlerts);
 
   return {

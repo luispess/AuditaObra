@@ -1,17 +1,22 @@
 import express, { Express, Request, Response, NextFunction } from 'express';
-import { initDatabase } from './config/database.ts';
+import { initDatabase, isPostgresActive } from './config/database.ts';
 import { logStorageInitialization } from './config/storage.ts';
 import { apiRouter } from './routes/api.ts';
 
 let cachedApiApp: Express | null = null;
-let initialized = false;
+let initPromise: Promise<void> | null = null;
 
-export function ensureBackendInitialized(): void {
-  if (!initialized) {
-    initDatabase();
-    logStorageInitialization();
-    initialized = true;
+export function ensureBackendInitialized(): Promise<void> {
+  if (!initPromise) {
+    initPromise = (async () => {
+      await initDatabase();
+      logStorageInitialization();
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
   }
+  return initPromise;
 }
 
 export function isAllowedOrigin(origin?: string): boolean {
@@ -33,8 +38,6 @@ export function isAllowedOrigin(origin?: string): boolean {
 }
 
 export function createBaseApp(): Express {
-  ensureBackendInitialized();
-
   const app = express();
 
   app.use((req, _res, next) => {
@@ -66,8 +69,19 @@ export function createBaseApp(): Express {
     next();
   });
 
+  // Garante que schema e seed do banco estejam inicializados antes de atender /api/*
+  app.use('/api', (_req: Request, _res: Response, next: NextFunction) => {
+    ensureBackendInitialized()
+      .then(() => next())
+      .catch(next);
+  });
+
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true, timestamp: new Date().toISOString() });
+    res.json({
+      ok: true,
+      database: isPostgresActive() ? 'postgresql' : 'sqlite-local',
+      timestamp: new Date().toISOString(),
+    });
   });
 
   app.use('/api', apiRouter);
@@ -77,7 +91,7 @@ export function createBaseApp(): Express {
     res.status(404).json({ error: 'Endpoint da API não encontrado.' });
   });
 
-  // Error handler for Multer / route errors
+  // Error handler for Multer / DB / route errors
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     const status =
       err.message.includes('Tipo de arquivo') || err.message.includes('File too large') ? 400 : 500;

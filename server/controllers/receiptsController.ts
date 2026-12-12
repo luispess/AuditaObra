@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
 import JSZip from 'jszip';
-import { db } from '../config/database.ts';
+import { execute, queryAll, queryOne, withTransaction } from '../config/database.ts';
 import {
   deleteObjectFromStorage,
   headObjectInStorage,
@@ -34,7 +34,7 @@ function buildPixForensicReport(params: {
   fileBuffer?: Buffer;
   mimeType?: string;
   fileHash: string;
-  auditResult: ReturnType<typeof runFullForensicAudit>;
+  auditResult: Awaited<ReturnType<typeof runFullForensicAudit>>;
   metadataCheck: ReturnType<typeof inspectBinaryForTampering>;
 }): PixForensicReport {
   const { extracted, fileHash, auditResult, metadataCheck } = params;
@@ -215,27 +215,23 @@ function buildFallbackReportFromRow(
   };
 }
 
-export function listReceipts(req: Request, res: Response): void {
+export async function listReceipts(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
   const projectId = req.query.projectId as string | undefined;
 
-  const rows = (
-    projectId
-      ? db
-          .prepare(
-            `SELECT r.*, p.name as project_name, p.client_name
-             FROM receipts r JOIN projects p ON p.id = r.project_id
-             WHERE r.user_id = ? AND r.project_id = ? ORDER BY r.created_at DESC`
-          )
-          .all(userId, projectId)
-      : db
-          .prepare(
-            `SELECT r.*, p.name as project_name, p.client_name
-             FROM receipts r JOIN projects p ON p.id = r.project_id
-             WHERE r.user_id = ? ORDER BY r.created_at DESC`
-          )
-          .all(userId)
-  ) as Array<Record<string, unknown>>;
+  const rows = projectId
+    ? await queryAll<Record<string, unknown>>(
+        `SELECT r.*, p.name AS project_name, p.client_name
+         FROM receipts r JOIN projects p ON p.id = r.project_id
+         WHERE r.user_id = $1 AND r.project_id = $2 ORDER BY r.created_at DESC`,
+        [userId, projectId]
+      )
+    : await queryAll<Record<string, unknown>>(
+        `SELECT r.*, p.name AS project_name, p.client_name
+         FROM receipts r JOIN projects p ON p.id = r.project_id
+         WHERE r.user_id = $1 ORDER BY r.created_at DESC`,
+        [userId]
+      );
 
   const mapped = rows.map((row) => {
     let forensicReport: PixForensicReport | null = null;
@@ -256,33 +252,32 @@ export async function getReceiptByUuid(req: Request, res: Response): Promise<voi
   const userId = req.currentUser!.id;
   const uuid = req.params.uuid;
 
-  const receipt = db
-    .prepare(
-      `SELECT r.*, p.name as project_name, p.client_name, p.budget_total, p.audited_total
-       FROM receipts r
-       JOIN projects p ON p.id = r.project_id
-       WHERE r.id = ? AND r.user_id = ?`
-    )
-    .get(uuid, userId) as Record<string, unknown> | undefined;
+  const receipt = await queryOne<Record<string, unknown>>(
+    `SELECT r.*, p.name AS project_name, p.client_name, p.budget_total, p.audited_total
+     FROM receipts r
+     JOIN projects p ON p.id = r.project_id
+     WHERE r.id = $1 AND r.user_id = $2`,
+    [uuid, userId]
+  );
 
   if (!receipt) {
     res.status(404).json({ error: 'Recibo não encontrado.' });
     return;
   }
 
-  const items = db.prepare('SELECT * FROM receipt_items WHERE receipt_id = ?').all(uuid);
-  const comments = db
-    .prepare('SELECT * FROM receipt_comments WHERE receipt_id = ? ORDER BY created_at ASC')
-    .all(uuid);
-  const rawDocuments = db
-    .prepare('SELECT * FROM receipt_documents WHERE receipt_id = ?')
-    .all(uuid) as Array<Record<string, unknown>>;
-  const alerts = db
-    .prepare('SELECT * FROM audit_alerts WHERE receipt_id = ? ORDER BY created_at DESC')
-    .all(uuid) as Array<Record<string, unknown>>;
-  const trailLogs = db
-    .prepare('SELECT * FROM audit_trail_logs WHERE receipt_id = ? ORDER BY created_at ASC')
-    .all(uuid);
+  const [items, comments, rawDocuments, alerts, trailLogs] = await Promise.all([
+    queryAll('SELECT * FROM receipt_items WHERE receipt_id = $1', [uuid]),
+    queryAll('SELECT * FROM receipt_comments WHERE receipt_id = $1 ORDER BY created_at ASC', [uuid]),
+    queryAll<Record<string, unknown>>(
+      'SELECT * FROM receipt_documents WHERE receipt_id = $1',
+      [uuid]
+    ),
+    queryAll<Record<string, unknown>>(
+      'SELECT * FROM audit_alerts WHERE receipt_id = $1 ORDER BY created_at DESC',
+      [uuid]
+    ),
+    queryAll('SELECT * FROM audit_trail_logs WHERE receipt_id = $1 ORDER BY created_at ASC', [uuid]),
+  ]);
 
   let forensicReport: PixForensicReport;
   if (typeof receipt.forensic_report_json === 'string' && receipt.forensic_report_json) {
@@ -407,7 +402,7 @@ async function processSingleDocumentUpload(params: {
     ...(extracted.visualTamperingDetected ? extracted.visualTamperingReasons : []),
   ];
 
-  const auditResult = runFullForensicAudit({
+  const auditResult = await runFullForensicAudit({
     userId,
     receiptId,
     projectName: targetProject.name,
@@ -454,102 +449,100 @@ async function processSingleDocumentUpload(params: {
     };
   }
 
-  const saveTx = db.transaction(() => {
-    db.prepare(`
-      INSERT INTO receipts (
-        id, short_code, user_id, project_id, issuer_name, issuer_cnpj, cnpj_status, cnae_valid,
-        receipt_datetime, payment_method, is_scheduled, scheduled_date, category,
-        total_amount, discount_amount, status, doc_summary, file_hash, semantic_hash,
-        forensic_report_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      receiptId,
-      shortCode,
-      userId,
-      targetProject.id,
-      extracted.issuerName,
-      extracted.issuerCnpj,
-      auditResult.cnpjStatus,
-      auditResult.cnaeValid,
-      extracted.receiptDatetime,
-      extracted.paymentMethod,
-      auditResult.isScheduled,
-      extracted.scheduledDate,
-      extracted.category,
-      extracted.totalAmount,
-      extracted.discountAmount,
-      initialStatus,
-      extracted.docSummary,
-      fileHash,
-      semanticHash,
-      JSON.stringify(forensicReport),
-      now
-    );
-
-    const insItem = db.prepare(`
-      INSERT INTO receipt_items (
-        id, receipt_id, description, simple_description, quantity, unit_price, total_price,
-        has_overprice, overprice_pct, benchmark_price
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    for (const item of auditResult.auditedItems) {
-      insItem.run(
-        crypto.randomUUID(),
-        receiptId,
-        item.description,
-        item.simple_description,
-        item.quantity,
-        item.unit_price,
-        item.total_price,
-        item.has_overprice,
-        item.overprice_pct,
-        item.benchmark_price
-      );
-    }
-
-    if (storedDocument) {
-      db.prepare(`
-        INSERT INTO receipt_documents (id, receipt_id, file_name, file_type, file_size_label, storage_key, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        crypto.randomUUID(),
-        receiptId,
-        storedDocument.filename,
-        storedDocument.extLabel,
-        storedDocument.sizeLabel,
-        storedDocument.storageKey,
-        now
-      );
-    }
-
-    const insAlert = db.prepare(`
-      INSERT INTO audit_alerts (
-        id, user_id, receipt_id, project_id, alert_type, severity, title, subtitle,
-        forensic_message, amount_at_risk, deviation_pct, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ABERTO', ?)
-    `);
-
-    for (const al of auditResult.alerts) {
-      insAlert.run(
-        crypto.randomUUID(),
-        userId,
-        receiptId,
-        targetProject.id,
-        al.alert_type,
-        al.severity,
-        al.title,
-        al.subtitle,
-        al.forensic_message,
-        al.amount_at_risk,
-        al.deviation_pct,
-        now
-      );
-    }
-  });
-
   try {
-    saveTx();
+    await withTransaction(async (tx) => {
+      await tx.execute(
+        `INSERT INTO receipts (
+          id, short_code, user_id, project_id, issuer_name, issuer_cnpj, cnpj_status, cnae_valid,
+          receipt_datetime, payment_method, is_scheduled, scheduled_date, category,
+          total_amount, discount_amount, status, doc_summary, file_hash, semantic_hash,
+          forensic_report_json, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+        [
+          receiptId,
+          shortCode,
+          userId,
+          targetProject.id,
+          extracted.issuerName,
+          extracted.issuerCnpj,
+          auditResult.cnpjStatus,
+          auditResult.cnaeValid,
+          extracted.receiptDatetime,
+          extracted.paymentMethod,
+          auditResult.isScheduled,
+          extracted.scheduledDate,
+          extracted.category,
+          extracted.totalAmount,
+          extracted.discountAmount,
+          initialStatus,
+          extracted.docSummary,
+          fileHash,
+          semanticHash,
+          JSON.stringify(forensicReport),
+          now,
+        ]
+      );
+
+      for (const item of auditResult.auditedItems) {
+        await tx.execute(
+          `INSERT INTO receipt_items (
+            id, receipt_id, description, simple_description, quantity, unit_price, total_price,
+            has_overprice, overprice_pct, benchmark_price
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [
+            crypto.randomUUID(),
+            receiptId,
+            item.description,
+            item.simple_description,
+            item.quantity,
+            item.unit_price,
+            item.total_price,
+            item.has_overprice,
+            item.overprice_pct,
+            item.benchmark_price,
+          ]
+        );
+      }
+
+      if (storedDocument) {
+        await tx.execute(
+          `INSERT INTO receipt_documents (id, receipt_id, file_name, file_type, file_size_label, storage_key, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            crypto.randomUUID(),
+            receiptId,
+            storedDocument.filename,
+            storedDocument.extLabel,
+            storedDocument.sizeLabel,
+            storedDocument.storageKey,
+            now,
+          ]
+        );
+      }
+
+      for (const al of auditResult.alerts) {
+        await tx.execute(
+          `INSERT INTO audit_alerts (
+            id, user_id, receipt_id, project_id, alert_type, severity, title, subtitle,
+            forensic_message, amount_at_risk, deviation_pct, status, created_at
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'ABERTO', $12)`,
+          [
+            crypto.randomUUID(),
+            userId,
+            receiptId,
+            targetProject.id,
+            al.alert_type,
+            al.severity,
+            al.title,
+            al.subtitle,
+            al.forensic_message,
+            al.amount_at_risk,
+            al.deviation_pct,
+            now,
+          ]
+        );
+      }
+    });
   } catch (err) {
     if (storedDocument) {
       await deleteObjectFromStorage(storedDocument.storageKey);
@@ -564,7 +557,7 @@ async function processSingleDocumentUpload(params: {
     reportStorageKey = '';
   }
 
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId,
     receiptId,
     projectId: targetProject.id,
@@ -576,7 +569,7 @@ async function processSingleDocumentUpload(params: {
     actor: userName,
   });
 
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId,
     receiptId,
     projectId: targetProject.id,
@@ -592,8 +585,8 @@ async function processSingleDocumentUpload(params: {
     actor: 'Auditor Forense IA',
   });
 
-  recalculateProjectMetrics(targetProject.id);
-  awardUserXpAndChallenge(userId, 50, 'c2', 0, 1);
+  await recalculateProjectMetrics(targetProject.id);
+  await awardUserXpAndChallenge(userId, 50, 'c2', 0, 1);
 
   return {
     receiptId,
@@ -620,26 +613,27 @@ export async function uploadReceipt(req: Request, res: Response): Promise<void> 
       return;
     }
 
-    const targetProject = (
-      projectId
-        ? db.prepare('SELECT * FROM projects WHERE id = ? AND user_id = ?').get(projectId, userId)
-        : db
-            .prepare('SELECT * FROM projects WHERE user_id = ? ORDER BY created_at ASC LIMIT 1')
-            .get(userId)
-    ) as { id: string; name: string; client_name: string } | undefined;
+    const targetProject = projectId
+      ? await queryOne<{ id: string; name: string; client_name: string }>(
+          'SELECT id, name, client_name FROM projects WHERE id = $1 AND user_id = $2',
+          [projectId, userId]
+        )
+      : await queryOne<{ id: string; name: string; client_name: string }>(
+          'SELECT id, name, client_name FROM projects WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1',
+          [userId]
+        );
 
     if (!targetProject) {
       res.status(404).json({ error: 'Projeto não encontrado.' });
       return;
     }
 
-    const rulesRow = db
-      .prepare(
-        `SELECT block_scheduled_pix, check_cnpj_cnae, alert_overprice_above_10,
-                overprice_threshold_pct, detect_personal_items, detect_duplicate_notes
-         FROM org_rules_and_badges WHERE user_id = ?`
-      )
-      .get(userId) as AuditRuleSet | undefined;
+    const rulesRow = await queryOne<AuditRuleSet>(
+      `SELECT block_scheduled_pix, check_cnpj_cnae, alert_overprice_above_10,
+              overprice_threshold_pct, detect_personal_items, detect_duplicate_notes
+       FROM org_rules_and_badges WHERE user_id = $1`,
+      [userId]
+    );
 
     const rules: AuditRuleSet = rulesRow ?? {
       block_scheduled_pix: 1,
@@ -650,7 +644,6 @@ export async function uploadReceipt(req: Request, res: Response): Promise<void> 
       detect_duplicate_notes: 1,
     };
 
-    // Handle ZIP archive containing PDFs, images, or XMLs
     if (
       file &&
       (file.mimetype.includes('zip') || file.originalname.toLowerCase().endsWith('.zip'))
@@ -709,7 +702,9 @@ export async function uploadReceipt(req: Request, res: Response): Promise<void> 
           mimeType: check.normalizedMime,
           filename: baseName,
           parsedXml: check.parsedXml,
-          manualHint: manualHint ? `${manualHint} (Extraído do ZIP: ${baseName})` : `Extraído do ZIP: ${baseName}`,
+          manualHint: manualHint
+            ? `${manualHint} (Extraído do ZIP: ${baseName})`
+            : `Extraído do ZIP: ${baseName}`,
           rules,
         });
         results.push({ ...singleRes, filename: baseName });
@@ -765,7 +760,7 @@ export async function uploadReceipt(req: Request, res: Response): Promise<void> 
   }
 }
 
-export function updateReceiptData(req: Request, res: Response): void {
+export async function updateReceiptData(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
   const uuid = req.params.uuid;
   const { issuerName, category, projectId, totalAmount } = req.body as {
@@ -775,9 +770,10 @@ export function updateReceiptData(req: Request, res: Response): void {
     totalAmount?: number;
   };
 
-  const existing = db
-    .prepare('SELECT * FROM receipts WHERE id = ? AND user_id = ?')
-    .get(uuid, userId) as { id: string; project_id: string; short_code: string } | undefined;
+  const existing = await queryOne<{ id: string; project_id: string; short_code: string }>(
+    'SELECT id, project_id, short_code FROM receipts WHERE id = $1 AND user_id = $2',
+    [uuid, userId]
+  );
 
   if (!existing) {
     res.status(404).json({ error: 'Recibo não encontrado.' });
@@ -785,29 +781,33 @@ export function updateReceiptData(req: Request, res: Response): void {
   }
 
   const nextProjectId = projectId || existing.project_id;
-  db.prepare(`
-    UPDATE receipts
-    SET issuer_name = COALESCE(?, issuer_name),
-        category = COALESCE(?, category),
-        project_id = ?,
-        total_amount = COALESCE(?, total_amount)
-    WHERE id = ? AND user_id = ?
-  `).run(
-    issuerName?.trim() || null,
-    category?.trim() || null,
-    nextProjectId,
-    typeof totalAmount === 'number' && !Number.isNaN(totalAmount) ? totalAmount : null,
-    uuid,
-    userId
+  await execute(
+    `UPDATE receipts
+     SET issuer_name = COALESCE($1, issuer_name),
+         category = COALESCE($2, category),
+         project_id = $3,
+         total_amount = COALESCE($4, total_amount)
+     WHERE id = $5 AND user_id = $6`,
+    [
+      issuerName?.trim() || null,
+      category?.trim() || null,
+      nextProjectId,
+      typeof totalAmount === 'number' && !Number.isNaN(totalAmount) ? totalAmount : null,
+      uuid,
+      userId,
+    ]
   );
 
   if (projectId && projectId !== existing.project_id) {
-    db.prepare('UPDATE audit_alerts SET project_id = ? WHERE receipt_id = ?').run(projectId, uuid);
-    recalculateProjectMetrics(existing.project_id);
+    await execute('UPDATE audit_alerts SET project_id = $1 WHERE receipt_id = $2', [
+      projectId,
+      uuid,
+    ]);
+    await recalculateProjectMetrics(existing.project_id);
   }
-  recalculateProjectMetrics(nextProjectId);
+  await recalculateProjectMetrics(nextProjectId);
 
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId,
     receiptId: uuid,
     projectId: nextProjectId,
@@ -820,7 +820,7 @@ export function updateReceiptData(req: Request, res: Response): void {
   res.json({ ok: true });
 }
 
-export function updateReceiptStatus(req: Request, res: Response): void {
+export async function updateReceiptStatus(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
   const uuid = req.params.uuid;
   const { status, note } = req.body as { status?: string; note?: string };
@@ -831,9 +831,15 @@ export function updateReceiptStatus(req: Request, res: Response): void {
     return;
   }
 
-  const receipt = db
-    .prepare('SELECT * FROM receipts WHERE id = ? AND user_id = ?')
-    .get(uuid, userId) as { id: string; project_id: string; short_code: string; total_amount: number } | undefined;
+  const receipt = await queryOne<{
+    id: string;
+    project_id: string;
+    short_code: string;
+    total_amount: number;
+  }>('SELECT id, project_id, short_code, total_amount FROM receipts WHERE id = $1 AND user_id = $2', [
+    uuid,
+    userId,
+  ]);
 
   if (!receipt) {
     res.status(404).json({ error: 'Recibo não encontrado.' });
@@ -841,15 +847,20 @@ export function updateReceiptStatus(req: Request, res: Response): void {
   }
 
   const dbStatus = status === 'ENVIADO_CONTADOR' ? 'APROVADO' : status;
-  db.prepare('UPDATE receipts SET status = ? WHERE id = ? AND user_id = ?').run(dbStatus, uuid, userId);
+  await execute('UPDATE receipts SET status = $1 WHERE id = $2 AND user_id = $3', [
+    dbStatus,
+    uuid,
+    userId,
+  ]);
 
   if (dbStatus === 'APROVADO') {
-    db.prepare(
-      "UPDATE audit_alerts SET status = 'RESOLVIDO', resolution_action = 'APROVACAO_MANUAL', resolved_at = ? WHERE receipt_id = ? AND status = 'ABERTO'"
-    ).run(new Date().toISOString(), uuid);
+    await execute(
+      "UPDATE audit_alerts SET status = 'RESOLVIDO', resolution_action = 'APROVACAO_MANUAL', resolved_at = $1 WHERE receipt_id = $2 AND status = 'ABERTO'",
+      [new Date().toISOString(), uuid]
+    );
   }
 
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId,
     receiptId: uuid,
     projectId: receipt.project_id,
@@ -857,32 +868,38 @@ export function updateReceiptStatus(req: Request, res: Response): void {
       status === 'ENVIADO_CONTADOR'
         ? `Recibo ${receipt.short_code} enviado para contabilidade`
         : `Status alterado para ${status}`,
-    detail: note || `Ação executada por ${req.currentUser!.name} • Valor R$ ${Number(receipt.total_amount).toFixed(2)}`,
+    detail:
+      note ||
+      `Ação executada por ${req.currentUser!.name} • Valor R$ ${Number(receipt.total_amount).toFixed(2)}`,
     statusType: status === 'REPORTADO' || status === 'REJEITADO' ? 'warning' : 'success',
     actor: req.currentUser!.name,
   });
 
-  recalculateProjectMetrics(receipt.project_id);
+  await recalculateProjectMetrics(receipt.project_id);
   if (dbStatus === 'APROVADO') {
-    awardUserXpAndChallenge(userId, 25);
+    await awardUserXpAndChallenge(userId, 25);
   }
 
   res.json({ ok: true, status: dbStatus });
 }
 
-export function addReceiptComment(req: Request, res: Response): void {
+export async function addReceiptComment(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
   const uuid = req.params.uuid;
-  const { commentText, attachmentName } = req.body as { commentText?: string; attachmentName?: string };
+  const { commentText, attachmentName } = req.body as {
+    commentText?: string;
+    attachmentName?: string;
+  };
 
   if (!commentText?.trim()) {
     res.status(400).json({ error: 'O texto do comentário é obrigatório.' });
     return;
   }
 
-  const receipt = db
-    .prepare('SELECT id, project_id FROM receipts WHERE id = ? AND user_id = ?')
-    .get(uuid, userId) as { id: string; project_id: string } | undefined;
+  const receipt = await queryOne<{ id: string; project_id: string }>(
+    'SELECT id, project_id FROM receipts WHERE id = $1 AND user_id = $2',
+    [uuid, userId]
+  );
 
   if (!receipt) {
     res.status(404).json({ error: 'Recibo não encontrado.' });
@@ -892,12 +909,13 @@ export function addReceiptComment(req: Request, res: Response): void {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
 
-  db.prepare(`
-    INSERT INTO receipt_comments (id, receipt_id, author_name, author_avatar, comment_text, attachment_name, created_label, created_at)
-    VALUES (?, ?, ?, '👩🏻‍💼', ?, ?, 'Agora', ?)
-  `).run(id, uuid, req.currentUser!.name, commentText.trim(), attachmentName || null, now);
+  await execute(
+    `INSERT INTO receipt_comments (id, receipt_id, author_name, author_avatar, comment_text, attachment_name, created_label, created_at)
+     VALUES ($1, $2, $3, '👩🏻‍💼', $4, $5, 'Agora', $6)`,
+    [id, uuid, req.currentUser!.name, commentText.trim(), attachmentName || null, now]
+  );
 
-  const comment = db.prepare('SELECT * FROM receipt_comments WHERE id = ?').get(id);
+  const comment = await queryOne('SELECT * FROM receipt_comments WHERE id = $1', [id]);
   res.status(201).json({ comment });
 }
 
@@ -906,15 +924,12 @@ export async function downloadReceiptDocument(req: Request, res: Response): Prom
   const { uuid, docId } = req.params;
   const inline = req.query.inline === '1';
 
-  const doc = db
-    .prepare(
-      `SELECT d.* FROM receipt_documents d
-       JOIN receipts r ON r.id = d.receipt_id
-       WHERE d.id = ? AND d.receipt_id = ? AND r.user_id = ?`
-    )
-    .get(docId, uuid, userId) as
-    | { file_name: string; file_type: string; storage_key: string }
-    | undefined;
+  const doc = await queryOne<{ file_name: string; file_type: string; storage_key: string }>(
+    `SELECT d.file_name, d.file_type, d.storage_key FROM receipt_documents d
+     JOIN receipts r ON r.id = d.receipt_id
+     WHERE d.id = $1 AND d.receipt_id = $2 AND r.user_id = $3`,
+    [docId, uuid, userId]
+  );
 
   if (!doc) {
     res.status(404).json({ error: 'Documento vinculado não encontrado.' });
@@ -944,7 +959,10 @@ export async function downloadReceiptDocument(req: Request, res: Response): Prom
 
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', contentType);
-  res.setHeader('Content-Disposition', `${disposition}; filename="${doc.file_name.replace(/"/g, '')}"`);
+  res.setHeader(
+    'Content-Disposition',
+    `${disposition}; filename="${doc.file_name.replace(/"/g, '')}"`
+  );
   res.send(buffer);
 }
 
@@ -952,24 +970,21 @@ export async function verifyReceiptDocumentInR2(req: Request, res: Response): Pr
   const userId = req.currentUser!.id;
   const { uuid, docId } = req.params;
 
-  const doc = db
-    .prepare(
-      `SELECT d.*, r.file_hash, r.short_code, r.project_id
-       FROM receipt_documents d
-       JOIN receipts r ON r.id = d.receipt_id
-       WHERE d.id = ? AND d.receipt_id = ? AND r.user_id = ?`
-    )
-    .get(docId, uuid, userId) as
-    | {
-        id: string;
-        file_name: string;
-        file_type: string;
-        storage_key: string;
-        file_hash: string;
-        short_code: string;
-        project_id: string;
-      }
-    | undefined;
+  const doc = await queryOne<{
+    id: string;
+    file_name: string;
+    file_type: string;
+    storage_key: string;
+    file_hash: string;
+    short_code: string;
+    project_id: string;
+  }>(
+    `SELECT d.*, r.file_hash, r.short_code, r.project_id
+     FROM receipt_documents d
+     JOIN receipts r ON r.id = d.receipt_id
+     WHERE d.id = $1 AND d.receipt_id = $2 AND r.user_id = $3`,
+    [docId, uuid, userId]
+  );
 
   if (!doc) {
     res.status(404).json({ error: 'Documento vinculado não encontrado.' });
@@ -987,7 +1002,7 @@ export async function verifyReceiptDocumentInR2(req: Request, res: Response): Pr
     head.exists && buffer && (!hasRealHash || actualSha256 === doc.file_hash)
   );
 
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId,
     receiptId: uuid,
     projectId: doc.project_id,

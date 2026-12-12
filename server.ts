@@ -2,11 +2,13 @@ import 'dotenv/config';
 import express from 'express';
 import http from 'http';
 import path from 'path';
-import { createBaseApp } from './server/app.ts';
+import { createBaseApp, ensureBackendInitialized } from './server/app.ts';
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT =
+  process.env.NODE_ENV !== 'production' ? 3000 : Number(process.env.PORT) || 3000;
 
 async function startServer(): Promise<void> {
+  await ensureBackendInitialized();
   const app = createBaseApp();
   const httpServer = http.createServer(app);
 

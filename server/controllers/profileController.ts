@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { db } from '../config/database.ts';
+import { execute, queryOne, withTransaction } from '../config/database.ts';
 import {
   deleteObjectFromStorage,
   extractAvatarStorageKey,
@@ -42,23 +42,21 @@ interface ProfileRulesRow {
 }
 
 async function buildProfileResponse(userId: string) {
-  const user = db
-    .prepare(
-      `SELECT id, name, email, role, phone, professional_doc, pix_type, pix_key,
-              report_signature, avatar_url, org_name, niche_id, document_number, birth_date,
-              CASE WHEN password_hash IS NOT NULL AND password_hash != '' THEN 1 ELSE 0 END AS has_password,
-              xp_total, level
-       FROM organizations_users WHERE id = ?`
-    )
-    .get(userId) as ProfileUserRow | undefined;
+  const user = await queryOne<ProfileUserRow>(
+    `SELECT id, name, email, role, phone, professional_doc, pix_type, pix_key,
+            report_signature, avatar_url, org_name, niche_id, document_number, birth_date,
+            CASE WHEN password_hash IS NOT NULL AND password_hash != '' THEN 1 ELSE 0 END AS has_password,
+            xp_total, level
+     FROM organizations_users WHERE id = $1`,
+    [userId]
+  );
 
-  const rules = db
-    .prepare(
-      `SELECT block_scheduled_pix, detect_duplicate_notes, check_cnpj_cnae,
-              alert_overprice_above_10, overprice_threshold_pct, detect_personal_items
-       FROM org_rules_and_badges WHERE user_id = ?`
-    )
-    .get(userId) as ProfileRulesRow | undefined;
+  const rules = await queryOne<ProfileRulesRow>(
+    `SELECT block_scheduled_pix, detect_duplicate_notes, check_cnpj_cnae,
+            alert_overprice_above_10, overprice_threshold_pct, detect_personal_items
+     FROM org_rules_and_badges WHERE user_id = $1`,
+    [userId]
+  );
 
   if (!user) return null;
 
@@ -78,7 +76,7 @@ async function buildProfileResponse(userId: string) {
       niche_id: user.niche_id || 'obras_imoveis',
       document_number: user.document_number || '',
       birth_date: user.birth_date || '',
-      has_password: Boolean(user.has_password),
+      has_password: Boolean(Number(user.has_password)),
     },
     rules: rules ?? {
       block_scheduled_pix: 1,
@@ -139,28 +137,25 @@ export async function updateUserProfile(req: Request, res: Response): Promise<vo
     };
   };
 
-  const current = db
-    .prepare(
-      `SELECT name, org_name, niche_id, document_number, birth_date, role, phone,
-              professional_doc, pix_type, pix_key, report_signature, avatar_url
-       FROM organizations_users WHERE id = ?`
-    )
-    .get(userId) as
-    | {
-        name: string;
-        org_name: string;
-        niche_id: string | null;
-        document_number: string | null;
-        birth_date: string | null;
-        role: string;
-        phone: string;
-        professional_doc: string | null;
-        pix_type: string | null;
-        pix_key: string;
-        report_signature: string | null;
-        avatar_url: string | null;
-      }
-    | undefined;
+  const current = await queryOne<{
+    name: string;
+    org_name: string;
+    niche_id: string | null;
+    document_number: string | null;
+    birth_date: string | null;
+    role: string;
+    phone: string;
+    professional_doc: string | null;
+    pix_type: string | null;
+    pix_key: string;
+    report_signature: string | null;
+    avatar_url: string | null;
+  }>(
+    `SELECT name, org_name, niche_id, document_number, birth_date, role, phone,
+            professional_doc, pix_type, pix_key, report_signature, avatar_url
+     FROM organizations_users WHERE id = $1`,
+    [userId]
+  );
 
   if (!current) {
     res.status(404).json({ error: 'Usuário não encontrado.' });
@@ -240,68 +235,69 @@ export async function updateUserProfile(req: Request, res: Response): Promise<vo
 
   const now = new Date().toISOString();
 
-  const tx = db.transaction(() => {
-    db.prepare(
-      `UPDATE organizations_users
-       SET name = ?, org_name = ?, niche_id = ?, document_number = ?, birth_date = ?,
-           role = ?, professional_doc = ?, phone = ?, pix_type = ?, pix_key = ?,
-           report_signature = ?, avatar_url = ?
-       WHERE id = ?`
-    ).run(
-      nextName,
-      nextOrgName,
-      nextNicheId,
-      nextDocNumber,
-      nextBirthDate,
-      nextRole,
-      nextDoc,
-      nextPhone,
-      nextPixType,
-      nextPixKey,
-      nextSignature,
-      nextAvatar,
-      userId
-    );
-
-    if (rules) {
-      const currentRules = db
-        .prepare(
-          'SELECT block_scheduled_pix, detect_duplicate_notes, check_cnpj_cnae FROM org_rules_and_badges WHERE user_id = ?'
-        )
-        .get(userId) as
-        | { block_scheduled_pix: number; detect_duplicate_notes: number; check_cnpj_cnae: number }
-        | undefined;
-
-      if (currentRules) {
-        db.prepare(
-          `UPDATE org_rules_and_badges
-           SET block_scheduled_pix = ?, detect_duplicate_notes = ?, check_cnpj_cnae = ?, updated_at = ?
-           WHERE user_id = ?`
-        ).run(
-          rules.block_scheduled_pix !== undefined
-            ? rules.block_scheduled_pix
-              ? 1
-              : 0
-            : currentRules.block_scheduled_pix,
-          rules.detect_duplicate_notes !== undefined
-            ? rules.detect_duplicate_notes
-              ? 1
-              : 0
-            : currentRules.detect_duplicate_notes,
-          rules.check_cnpj_cnae !== undefined
-            ? rules.check_cnpj_cnae
-              ? 1
-              : 0
-            : currentRules.check_cnpj_cnae,
-          now,
-          userId
-        );
-      }
-    }
-  });
-
   try {
-    tx();
+    await withTransaction(async (tx) => {
+      await tx.execute(
+        `UPDATE organizations_users
+         SET name = $1, org_name = $2, niche_id = $3, document_number = $4, birth_date = $5,
+             role = $6, professional_doc = $7, phone = $8, pix_type = $9, pix_key = $10,
+             report_signature = $11, avatar_url = $12
+         WHERE id = $13`,
+        [
+          nextName,
+          nextOrgName,
+          nextNicheId,
+          nextDocNumber,
+          nextBirthDate,
+          nextRole,
+          nextDoc,
+          nextPhone,
+          nextPixType,
+          nextPixKey,
+          nextSignature,
+          nextAvatar,
+          userId,
+        ]
+      );
+
+      if (rules) {
+        const currentRules = await tx.queryOne<{
+          block_scheduled_pix: number;
+          detect_duplicate_notes: number;
+          check_cnpj_cnae: number;
+        }>(
+          'SELECT block_scheduled_pix, detect_duplicate_notes, check_cnpj_cnae FROM org_rules_and_badges WHERE user_id = $1',
+          [userId]
+        );
+
+        if (currentRules) {
+          await tx.execute(
+            `UPDATE org_rules_and_badges
+             SET block_scheduled_pix = $1, detect_duplicate_notes = $2, check_cnpj_cnae = $3, updated_at = $4
+             WHERE user_id = $5`,
+            [
+              rules.block_scheduled_pix !== undefined
+                ? rules.block_scheduled_pix
+                  ? 1
+                  : 0
+                : currentRules.block_scheduled_pix,
+              rules.detect_duplicate_notes !== undefined
+                ? rules.detect_duplicate_notes
+                  ? 1
+                  : 0
+                : currentRules.detect_duplicate_notes,
+              rules.check_cnpj_cnae !== undefined
+                ? rules.check_cnpj_cnae
+                  ? 1
+                  : 0
+                : currentRules.check_cnpj_cnae,
+              now,
+              userId,
+            ]
+          );
+        }
+      }
+    });
   } catch (err) {
     if (uploadedNewAvatarKey) {
       await deleteObjectFromStorage(uploadedNewAvatarKey);
@@ -319,7 +315,7 @@ export async function updateUserProfile(req: Request, res: Response): Promise<vo
     }
   }
 
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId,
     title: 'Perfil profissional e regras do Copiloto atualizados',
     detail: `${nextName} (${nextOrgName}) • Chave PIX (${nextPixType})`,
@@ -330,7 +326,7 @@ export async function updateUserProfile(req: Request, res: Response): Promise<vo
   res.json(await buildProfileResponse(userId));
 }
 
-export function updateUserPassword(req: Request, res: Response): void {
+export async function updateUserPassword(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
   const { currentPassword, newPassword, confirmPassword } = (req.body || {}) as {
     currentPassword?: string;
@@ -338,9 +334,10 @@ export function updateUserPassword(req: Request, res: Response): void {
     confirmPassword?: string;
   };
 
-  const user = db
-    .prepare('SELECT id, name, password_hash FROM organizations_users WHERE id = ?')
-    .get(userId) as { id: string; name: string; password_hash: string | null } | undefined;
+  const user = await queryOne<{ id: string; name: string; password_hash: string | null }>(
+    'SELECT id, name, password_hash FROM organizations_users WHERE id = $1',
+    [userId]
+  );
 
   if (!user) {
     res.status(404).json({ error: 'Usuário não encontrado.' });
@@ -373,9 +370,12 @@ export function updateUserPassword(req: Request, res: Response): void {
   }
 
   const nextHash = hashPassword(rawNew);
-  db.prepare('UPDATE organizations_users SET password_hash = ? WHERE id = ?').run(nextHash, userId);
+  await execute('UPDATE organizations_users SET password_hash = $1 WHERE id = $2', [
+    nextHash,
+    userId,
+  ]);
 
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId,
     title: user.password_hash ? 'Senha de acesso alterada' : 'Senha de acesso configurada',
     detail: 'Credencial atualizada com hash criptográfico seguro no banco.',

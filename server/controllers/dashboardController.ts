@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
 import JSZip from 'jszip';
-import { db } from '../config/database.ts';
+import { execute, queryAll, queryOne } from '../config/database.ts';
 import {
   extractAvatarStorageKey,
   headObjectInStorage,
@@ -15,61 +15,60 @@ import { appendAuditTrailLog } from '../services/gamificationService.ts';
 export async function getDashboardSummary(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
 
-  const user = db
-    .prepare(
-      `SELECT id, name, email, role, phone, pix_key, pix_type, professional_doc,
-              report_signature, avatar_url, org_name, niche_id, document_number, birth_date,
-              xp_total, level, level_xp, next_level_xp, streak_days,
-              saved_month, saved_total, notes_organized
-       FROM organizations_users WHERE id = ?`
-    )
-    .get(userId) as Record<string, unknown>;
+  const user = await queryOne<Record<string, unknown>>(
+    `SELECT id, name, email, role, phone, pix_key, pix_type, professional_doc,
+            report_signature, avatar_url, org_name, niche_id, document_number, birth_date,
+            xp_total, level, level_xp, next_level_xp, streak_days,
+            saved_month, saved_total, notes_organized
+     FROM organizations_users WHERE id = $1`,
+    [userId]
+  );
 
-  const rawAvatarUrl = (user?.avatar_url as string | null) || '';
-  if (user) {
-    user.avatar_url = toBrowserAvatarUrl(rawAvatarUrl);
+  if (!user) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
   }
 
+  const rawAvatarUrl = (user.avatar_url as string | null) || '';
+  user.avatar_url = toBrowserAvatarUrl(rawAvatarUrl);
+
   const avatarKey = extractAvatarStorageKey(rawAvatarUrl) || '';
-  const [storage, avatarHead] = await Promise.all([
+  const [storage, avatarHead, projects, receiptStats, openAlerts, rulesRow] = await Promise.all([
     listUserObjectsInStorage(userId),
     headObjectInStorage(avatarKey),
+    queryAll<Record<string, unknown>>(
+      'SELECT * FROM projects WHERE user_id = $1 ORDER BY created_at ASC',
+      [userId]
+    ),
+    queryOne<{ total_count: number | string; total_sum: number | string; approved_count: number | string }>(
+      `SELECT COUNT(*) AS total_count,
+              COALESCE(SUM(CASE WHEN status != 'REJEITADO' THEN total_amount ELSE 0 END), 0) AS total_sum,
+              COALESCE(SUM(CASE WHEN status = 'APROVADO' THEN 1 ELSE 0 END), 0) AS approved_count
+       FROM receipts WHERE user_id = $1`,
+      [userId]
+    ),
+    queryOne<{ cnt: number | string }>(
+      "SELECT COUNT(*) AS cnt FROM audit_alerts WHERE user_id = $1 AND status = 'ABERTO'",
+      [userId]
+    ),
+    queryOne<{ challenges_json: string }>(
+      'SELECT challenges_json FROM org_rules_and_badges WHERE user_id = $1',
+      [userId]
+    ),
   ]);
 
-  const projects = db
-    .prepare('SELECT * FROM projects WHERE user_id = ? ORDER BY created_at ASC')
-    .all(userId) as Array<Record<string, unknown>>;
-
-  const receiptStats = db
-    .prepare(
-      `SELECT COUNT(*) as total_count,
-              COALESCE(SUM(CASE WHEN status != 'REJEITADO' THEN total_amount ELSE 0 END), 0) as total_sum,
-              COALESCE(SUM(CASE WHEN status = 'APROVADO' THEN 1 ELSE 0 END), 0) as approved_count
-       FROM receipts WHERE user_id = ?`
-    )
-    .get(userId) as { total_count: number; total_sum: number; approved_count: number };
-
-  const openAlerts = db
-    .prepare("SELECT COUNT(*) as cnt FROM audit_alerts WHERE user_id = ? AND status = 'ABERTO'")
-    .get(userId) as { cnt: number };
-
-  const rulesRow = db
-    .prepare('SELECT challenges_json FROM org_rules_and_badges WHERE user_id = ?')
-    .get(userId) as { challenges_json: string } | undefined;
+  const totalCount = Number(receiptStats?.total_count || 0);
+  const totalSum = Number(receiptStats?.total_sum || 0);
+  const approvedCount = Number(receiptStats?.approved_count || 0);
+  const openAlertsCount = Number(openAlerts?.cnt || 0);
 
   const challenges = rulesRow ? JSON.parse(rulesRow.challenges_json) : [];
   const activeChallenge = challenges[2] || challenges[0] || null;
 
   const isDemoUser = userId === '550e8400-e29b-41d4-a716-446655440000';
-  const processedMonth = isDemoUser
-    ? Math.max(18420, Number(receiptStats.total_sum) + 9415)
-    : Number(receiptStats.total_sum);
-  const receiptCount = isDemoUser
-    ? Math.max(124, 118 + receiptStats.total_count)
-    : receiptStats.total_count;
-  const closingCount = isDemoUser
-    ? Math.max(82, 80 + receiptStats.approved_count)
-    : receiptStats.approved_count;
+  const processedMonth = isDemoUser ? Math.max(18420, totalSum + 9415) : totalSum;
+  const receiptCount = isDemoUser ? Math.max(124, 118 + totalCount) : totalCount;
+  const closingCount = isDemoUser ? Math.max(82, 80 + approvedCount) : approvedCount;
 
   const r2StatusLabel = !storage.r2Active
     ? 'Modo Local'
@@ -89,13 +88,17 @@ export async function getDashboardSummary(req: Request, res: Response): Promise<
       processedMonth,
       receiptCount,
       savedMonth: Number(user.saved_month),
-      openAlertsCount: openAlerts.cnt,
+      openAlertsCount,
     },
     projects,
     closing: {
       monthLabel: 'Dezembro',
       auditedCount: closingCount,
-      tags: ['XMLs gerados', openAlerts.cnt === 0 ? 'Sem inconsistências' : `${openAlerts.cnt} pendência(s) isolada(s)`, 'Organizado por Categoria'],
+      tags: [
+        'XMLs gerados',
+        openAlertsCount === 0 ? 'Sem inconsistências' : `${openAlertsCount} pendência(s) isolada(s)`,
+        'Organizado por Categoria',
+      ],
     },
     gamification: {
       level: user.level,
@@ -113,7 +116,7 @@ export async function getDashboardSummary(req: Request, res: Response): Promise<
       {
         icon: '⏰',
         title: 'Lembrete:',
-        text: `${Math.max(1, openAlerts.cnt)} pendência(s) ou prestadores ainda aguardam regularização fiscal.`,
+        text: `${Math.max(1, openAlertsCount)} pendência(s) ou prestadores ainda aguardam regularização fiscal.`,
       },
     ],
     integrations: [
@@ -135,7 +138,7 @@ export async function getDashboardSummary(req: Request, res: Response): Promise<
   });
 }
 
-export function createProject(req: Request, res: Response): void {
+export async function createProject(req: Request, res: Response): Promise<void> {
   const userId = req.currentUser!.id;
   const { name, clientName, category, budgetTotal } = req.body as {
     name?: string;
@@ -153,14 +156,15 @@ export function createProject(req: Request, res: Response): void {
   const now = new Date().toISOString();
   const budget = Math.max(0, Number(budgetTotal) || 10000);
 
-  db.prepare(`
-    INSERT INTO projects (
+  await execute(
+    `INSERT INTO projects (
       id, user_id, name, client_name, category, budget_total, audited_total,
       audit_pct, pending_count, status, team_count, updated_label, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 'AGUARDANDO', 1, 'agora', ?)
-  `).run(id, userId, name.trim(), clientName.trim(), (category || 'Reforma Geral').trim(), budget, now);
+    ) VALUES ($1, $2, $3, $4, $5, $6, 0, 0, 0, 'AGUARDANDO', 1, 'agora', $7)`,
+    [id, userId, name.trim(), clientName.trim(), (category || 'Reforma Geral').trim(), budget, now]
+  );
 
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId,
     projectId: id,
     title: `Novo projeto criado: ${name.trim()}`,
@@ -169,7 +173,7 @@ export function createProject(req: Request, res: Response): void {
     actor: req.currentUser!.name,
   });
 
-  const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
+  const project = await queryOne('SELECT * FROM projects WHERE id = $1', [id]);
   res.status(201).json({ project });
 }
 
@@ -177,15 +181,14 @@ export async function exportClosingPackage(req: Request, res: Response): Promise
   const userId = req.currentUser!.id;
   const format = ((req.body?.format as string) || 'zip').toLowerCase();
 
-  const receipts = db
-    .prepare(
-      `SELECT r.*, p.name as project_name, p.client_name
-       FROM receipts r
-       JOIN projects p ON p.id = r.project_id
-       WHERE r.user_id = ?
-       ORDER BY r.created_at DESC`
-    )
-    .all(userId) as Array<Record<string, unknown>>;
+  const receipts = await queryAll<Record<string, unknown>>(
+    `SELECT r.*, p.name AS project_name, p.client_name
+     FROM receipts r
+     JOIN projects p ON p.id = r.project_id
+     WHERE r.user_id = $1
+     ORDER BY r.created_at DESC`,
+    [userId]
+  );
 
   const csvHeader = 'Codigo,Projeto,Cliente,Emitente,CNPJ,StatusCNPJ,DataHora,Pagamento,Agendado,Categoria,ValorTotal,Status\n';
   const csvRows = receipts
@@ -199,7 +202,7 @@ export async function exportClosingPackage(req: Request, res: Response): Promise
         `"${r.cnpj_status}"`,
         `"${r.receipt_datetime}"`,
         `"${r.payment_method}"`,
-        r.is_scheduled ? 'SIM' : 'NAO',
+        Number(r.is_scheduled) ? 'SIM' : 'NAO',
         `"${r.category}"`,
         Number(r.total_amount).toFixed(2),
         r.status,
@@ -207,7 +210,7 @@ export async function exportClosingPackage(req: Request, res: Response): Promise
     )
     .join('\n');
 
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId,
     title: 'Fechamento Contábil Exportado',
     detail: `Pacote (${format.toUpperCase()}) com ${receipts.length} recibos gerado para o contador.`,
@@ -240,12 +243,11 @@ export async function exportClosingPackage(req: Request, res: Response): Promise
     )
   );
 
-  const docs = db
-    .prepare(
-      `SELECT d.file_name, d.storage_key FROM receipt_documents d
-       JOIN receipts r ON r.id = d.receipt_id WHERE r.user_id = ?`
-    )
-    .all(userId) as Array<{ file_name: string; storage_key: string }>;
+  const docs = await queryAll<{ file_name: string; storage_key: string }>(
+    `SELECT d.file_name, d.storage_key FROM receipt_documents d
+     JOIN receipts r ON r.id = d.receipt_id WHERE r.user_id = $1`,
+    [userId]
+  );
 
   for (const doc of docs) {
     const buf = await readStoredBuffer(doc.storage_key);

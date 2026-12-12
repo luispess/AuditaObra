@@ -85,9 +85,11 @@ export function verifySessionToken(token: string): SessionPayload | null {
   }
 }
 
-export function revokeSessionToken(token: string): void {
+export function revokeSessionToken(token: string): SessionPayload | null {
   const verified = verifySessionToken(token);
   if (verified?.jti) {
     revokedTokenIds.add(verified.jti);
+    return verified;
   }
+  return null;
 }

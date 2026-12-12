@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
-import { db } from '../config/database.ts';
+import { execute, queryAll, queryOne, withTransaction } from '../config/database.ts';
 import { deleteObjectFromStorage, saveAvatarDataUrl, toBrowserAvatarUrl } from '../config/storage.ts';
 import {
   hashPassword,
@@ -47,6 +47,10 @@ interface OtpChallengeRow {
   expires_at: string;
   consumed_at: string | null;
 }
+
+const USER_SELECT_COLS = `id, uid, name, email, role, phone, pix_key, pix_type,
+  professional_doc, report_signature, avatar_url, org_name,
+  niche_id, document_number, birth_date, password_hash`;
 
 function sanitizeUserResponse(u: UserRow) {
   return {
@@ -123,8 +127,9 @@ function hashOtpCode(challengeId: string, code: string): string {
   return crypto.createHash('sha256').update(`${challengeId}:${code}`).digest('hex');
 }
 
-function createNewUserWorkspace(params: {
+async function createNewUserWorkspace(params: {
   userId?: string;
+  uid?: string | null;
   name: string;
   email: string;
   phone: string;
@@ -135,7 +140,7 @@ function createNewUserWorkspace(params: {
   officialDoc?: string;
   avatarUrl?: string;
   passwordHash?: string | null;
-}): UserRow {
+}): Promise<UserRow> {
   const userId = params.userId || crypto.randomUUID();
   const now = new Date().toISOString();
   const niche = getNicheById(params.nicheId);
@@ -148,6 +153,7 @@ function createNewUserWorkspace(params: {
   const cleanOfficialDoc = params.officialDoc?.trim() || '';
   const cleanAvatar = params.avatarUrl?.trim() || '';
   const cleanPasswordHash = params.passwordHash || null;
+  const cleanUid = params.uid?.trim() || null;
   const referralCode = `${cleanName.split(' ')[0].toUpperCase().replace(/[^A-Z0-9]/g, '') || 'AUDITA'}-VIP`;
   const reportSig = `Atenciosamente, ${cleanName} • ${cleanOrg}`;
 
@@ -172,148 +178,151 @@ function createNewUserWorkspace(params: {
     { id: 'r3', theme: 'r3', icon: 'fa-certificate', title: 'Selo Digital "Operação Auditada IA"', desc: 'Insira no seu site/WhatsApp', downloadable: true, unlocked: true },
   ];
 
-  const tx = db.transaction(() => {
-    db.prepare(`
-      INSERT INTO organizations_users (
-        id, name, email, role, phone, pix_key, org_name,
+  await withTransaction(async (tx) => {
+    await tx.execute(
+      `INSERT INTO organizations_users (
+        id, uid, name, email, role, phone, pix_key, org_name,
         professional_doc, pix_type, report_signature, avatar_url,
         niche_id, document_number, birth_date, password_hash,
         xp_total, level, level_xp, next_level_xp, streak_days,
         saved_month, saved_total, hours_saved, notes_organized, referral_code, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 150, 1, 150, 500, 1, 0, 0, 0, 0, ?, ?)
-    `).run(
-      userId,
-      cleanName,
-      cleanEmail,
-      niche.defaultRole,
-      cleanPhone,
-      cleanDocNum || cleanEmail,
-      cleanOrg,
-      cleanOfficialDoc,
-      cleanDocNum ? 'CPF/CNPJ' : 'E-mail',
-      reportSig,
-      cleanAvatar,
-      niche.id,
-      cleanDocNum,
-      cleanBirthDate,
-      cleanPasswordHash,
-      referralCode,
-      now
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 150, 1, 150, 500, 1, 0, 0, 0, 0, $17, $18)`,
+      [
+        userId,
+        cleanUid,
+        cleanName,
+        cleanEmail,
+        niche.defaultRole,
+        cleanPhone,
+        cleanDocNum || cleanEmail,
+        cleanOrg,
+        cleanOfficialDoc,
+        cleanDocNum ? 'CPF/CNPJ' : 'E-mail',
+        reportSig,
+        cleanAvatar,
+        niche.id,
+        cleanDocNum,
+        cleanBirthDate,
+        cleanPasswordHash,
+        referralCode,
+        now,
+      ]
     );
 
-    db.prepare(`
-      INSERT INTO org_rules_and_badges (
+    await tx.execute(
+      `INSERT INTO org_rules_and_badges (
         id, user_id, block_scheduled_pix, check_cnpj_cnae, alert_overprice_above_10,
         overprice_threshold_pct, detect_personal_items, detect_duplicate_notes,
         badges_json, challenges_json, rewards_json, updated_at
-      ) VALUES (?, ?, 1, 1, 1, 10, 1, 1, ?, ?, ?, ?)
-    `).run(
-      crypto.randomUUID(),
-      userId,
-      JSON.stringify(badges),
-      JSON.stringify(challenges),
-      JSON.stringify(rewards),
-      now
+      ) VALUES ($1, $2, 1, 1, 1, 10, 1, 1, $3, $4, $5, $6)`,
+      [
+        crypto.randomUUID(),
+        userId,
+        JSON.stringify(badges),
+        JSON.stringify(challenges),
+        JSON.stringify(rewards),
+        now,
+      ]
     );
 
     const projId = crypto.randomUUID();
     const recId = crypto.randomUUID();
 
-    db.prepare(`
-      INSERT INTO projects (
+    await tx.execute(
+      `INSERT INTO projects (
         id, user_id, name, client_name, category, budget_total, audited_total,
         audit_pct, pending_count, status, team_count, updated_label, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 1240, 1, 1, 'ATIVO', 1, 'agora', ?)
-    `).run(
-      projId,
-      userId,
-      niche.sampleProjectName,
-      niche.sampleClientName,
-      niche.sampleProjectCategory || niche.title,
-      niche.sampleBudget,
-      now
+      ) VALUES ($1, $2, $3, $4, $5, $6, 1240, 1, 1, 'ATIVO', 1, 'agora', $7)`,
+      [
+        projId,
+        userId,
+        niche.sampleProjectName,
+        niche.sampleClientName,
+        niche.sampleProjectCategory || niche.title,
+        niche.sampleBudget,
+        now,
+      ]
     );
 
-    db.prepare(`
-      INSERT INTO receipts (
+    await tx.execute(
+      `INSERT INTO receipts (
         id, short_code, user_id, project_id, issuer_name, issuer_cnpj, cnpj_status, cnae_valid,
         receipt_datetime, payment_method, is_scheduled, scheduled_date, category,
         total_amount, discount_amount, status, doc_summary, file_hash, semantic_hash, created_at
-      ) VALUES (?, '#1001', ?, ?, ?, '12.345.678/0001-90', 'Ativo ✓', 1,
-        '10/12/2026 às 10:00', 'PIX (Chave CNPJ)', 1, '15/12/2026', ?,
-        1240.00, 0, 'PENDENTE', ?, ?, ?, ?)
-    `).run(
-      recId,
-      userId,
-      projId,
-      niche.sampleSupplier,
-      niche.sampleCategory,
-      `Comprovante Inicial • ${niche.title}`,
-      `seed-${userId}-hash`,
-      `seed-${userId}-sem`,
-      now
+      ) VALUES ($1, '#1001', $2, $3, $4, '12.345.678/0001-90', 'Ativo ✓', 1,
+        '10/12/2026 às 10:00', 'PIX (Chave CNPJ)', 1, '15/12/2026', $5,
+        1240.00, 0, 'PENDENTE', $6, $7, $8, $9)`,
+      [
+        recId,
+        userId,
+        projId,
+        niche.sampleSupplier,
+        niche.sampleCategory,
+        `Comprovante Inicial • ${niche.title}`,
+        `seed-${userId}-hash`,
+        `seed-${userId}-sem`,
+        now,
+      ]
     );
 
-    db.prepare(`
-      INSERT INTO receipt_items (
+    await tx.execute(
+      `INSERT INTO receipt_items (
         id, receipt_id, description, simple_description, quantity, unit_price, total_price,
         has_overprice, overprice_pct, benchmark_price
-      ) VALUES (?, ?, ?, ?, 1, 1240, 1240, 0, 0, 1240)
-    `).run(crypto.randomUUID(), recId, niche.sampleItemDesc, niche.sampleItemSimple);
+      ) VALUES ($1, $2, $3, $4, 1, 1240, 1240, 0, 0, 1240)`,
+      [crypto.randomUUID(), recId, niche.sampleItemDesc, niche.sampleItemSimple]
+    );
 
-    db.prepare(`
-      INSERT INTO audit_alerts (
+    await tx.execute(
+      `INSERT INTO audit_alerts (
         id, user_id, receipt_id, project_id, alert_type, severity, title, subtitle,
         forensic_message, amount_at_risk, deviation_pct, status, created_at
-      ) VALUES (?, ?, ?, ?, 'PIX_AGENDADO', 'danger',
+      ) VALUES ($1, $2, $3, $4, 'PIX_AGENDADO', 'danger',
         'PIX Agendado (Não Liquidado) • R$ 1.240,00',
-        ?,
+        $5,
         'Alerta Forense: Comprovante de agendamento futuro detectado pelo motor antifraude.',
-        1240.00, 0, 'ABERTO', ?)
-    `).run(
-      crypto.randomUUID(),
-      userId,
-      recId,
-      projId,
-      `${niche.sampleSupplier} • ${niche.sampleProjectName} • Agendado`,
-      now
+        1240.00, 0, 'ABERTO', $6)`,
+      [
+        crypto.randomUUID(),
+        userId,
+        recId,
+        projId,
+        `${niche.sampleSupplier} • ${niche.sampleProjectName} • Agendado`,
+        now,
+      ]
     );
   });
 
-  tx();
-
-  return db
-    .prepare(
-      `SELECT id, name, email, role, phone, pix_key, pix_type,
-              professional_doc, report_signature, avatar_url, org_name,
-              niche_id, document_number, birth_date, password_hash
-       FROM organizations_users WHERE id = ?`
-    )
-    .get(userId) as UserRow;
+  const created = await queryOne<UserRow>(
+    `SELECT ${USER_SELECT_COLS} FROM organizations_users WHERE id = $1`,
+    [userId]
+  );
+  if (!created) {
+    throw new Error('Falha ao recuperar usuário recém-criado.');
+  }
+  return created;
 }
 
-const USER_SELECT_COLS = `id, name, email, role, phone, pix_key, pix_type,
-  professional_doc, report_signature, avatar_url, org_name,
-  niche_id, document_number, birth_date, password_hash`;
-
-function findUserByIdentifier(rawIdentifier: string): { user?: UserRow; type: 'email' | 'phone' | 'document' | 'unknown' } {
+async function findUserByIdentifier(
+  rawIdentifier: string
+): Promise<{ user?: UserRow; type: 'email' | 'phone' | 'document' | 'unknown' }> {
   const trimmed = rawIdentifier.trim();
   if (!trimmed) return { type: 'unknown' };
 
   if (trimmed.includes('@')) {
     const cleanEmail = trimmed.toLowerCase();
-    const user = db
-      .prepare(`SELECT ${USER_SELECT_COLS} FROM organizations_users WHERE LOWER(email) = ?`)
-      .get(cleanEmail) as UserRow | undefined;
+    const user = await queryOne<UserRow>(
+      `SELECT ${USER_SELECT_COLS} FROM organizations_users WHERE LOWER(email) = $1`,
+      [cleanEmail]
+    );
     return { user, type: 'email' };
   }
 
   const allDigits = trimmed.replace(/\D/g, '');
   if (!allDigits) return { type: 'unknown' };
 
-  const allUsers = db.prepare(`SELECT ${USER_SELECT_COLS} FROM organizations_users`).all() as UserRow[];
+  const allUsers = await queryAll<UserRow>(`SELECT ${USER_SELECT_COLS} FROM organizations_users`);
 
-  // Match CPF (11 digits) or CNPJ (14 digits) first against document_number
   if (allDigits.length === 11 || allDigits.length === 14) {
     const docMatch = allUsers.find(
       (u) => (u.document_number || '').replace(/\D/g, '') === allDigits
@@ -323,7 +332,6 @@ function findUserByIdentifier(rawIdentifier: string): { user?: UserRow; type: 'e
     }
   }
 
-  // Match WhatsApp phone (10 or 11 digits, stripping optional 55 country code)
   const phoneDigits = normalizePhoneDigits(trimmed);
   if (phoneDigits.length >= 10 && phoneDigits.length <= 11) {
     const phoneMatch = allUsers.find((u) => normalizePhoneDigits(u.phone) === phoneDigits);
@@ -452,12 +460,15 @@ export async function registerUser(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const existingByEmail = db
-    .prepare('SELECT id FROM organizations_users WHERE LOWER(email) = ?')
-    .get(cleanEmail) as { id: string } | undefined;
-  const allExisting = db
-    .prepare('SELECT id, phone, document_number FROM organizations_users')
-    .all() as Array<{ id: string; phone: string; document_number: string | null }>;
+  const existingByEmail = await queryOne<{ id: string }>(
+    'SELECT id FROM organizations_users WHERE LOWER(email) = $1',
+    [cleanEmail]
+  );
+  const allExisting = await queryAll<{
+    id: string;
+    phone: string;
+    document_number: string | null;
+  }>('SELECT id, phone, document_number FROM organizations_users');
   const existingByPhone = allExisting.find((u) => normalizePhoneDigits(u.phone) === phoneDigits);
   const existingByDoc = allExisting.find(
     (u) => (u.document_number || '').replace(/\D/g, '') === docDigits
@@ -488,7 +499,7 @@ export async function registerUser(req: Request, res: Response): Promise<void> {
 
   let createdUser: UserRow;
   try {
-    createdUser = createNewUserWorkspace({
+    createdUser = await createNewUserWorkspace({
       userId: newUserId,
       name,
       email: cleanEmail,
@@ -510,7 +521,7 @@ export async function registerUser(req: Request, res: Response): Promise<void> {
   }
 
   const token = issueSessionToken(createdUser.id);
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId: createdUser.id,
     title: `Cadastro concluído no segmento ${niche.title}`,
     detail: `${createdUser.name} • ${createdUser.org_name} (${formattedDoc})`,
@@ -527,7 +538,7 @@ export async function registerUser(req: Request, res: Response): Promise<void> {
   });
 }
 
-export function loginWithPassword(req: Request, res: Response): void {
+export async function loginWithPassword(req: Request, res: Response): Promise<void> {
   const { identifier, password } = (req.body || {}) as {
     identifier?: string;
     password?: string;
@@ -551,7 +562,7 @@ export function loginWithPassword(req: Request, res: Response): void {
     return;
   }
 
-  const resolved = findUserByIdentifier(cleanIdentifier);
+  const resolved = await findUserByIdentifier(cleanIdentifier);
   const user = resolved.user;
 
   if (!user) {
@@ -589,7 +600,7 @@ export function loginWithPassword(req: Request, res: Response): void {
   failedLoginAttempts.delete(lockKey);
   const token = issueSessionToken(user.id);
 
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId: user.id,
     title: 'Login validado com senha',
     detail: `Identificador: ${resolved.type.toUpperCase()} (${cleanIdentifier})`,
@@ -605,7 +616,7 @@ export function loginWithPassword(req: Request, res: Response): void {
   });
 }
 
-export function requestOtp(req: Request, res: Response): void {
+export async function requestOtp(req: Request, res: Response): Promise<void> {
   const { channel, contact } = req.body as {
     channel?: 'whatsapp' | 'email' | 'document';
     contact?: string;
@@ -642,7 +653,9 @@ export function requestOtp(req: Request, res: Response): void {
       res.status(400).json({ error: 'Digite um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.' });
       return;
     }
-    const allUsers = db.prepare(`SELECT ${USER_SELECT_COLS} FROM organizations_users`).all() as UserRow[];
+    const allUsers = await queryAll<UserRow>(
+      `SELECT ${USER_SELECT_COLS} FROM organizations_users`
+    );
     const matched = allUsers.find((u) => (u.document_number || '').replace(/\D/g, '') === docDigits);
     if (!matched) {
       res.status(404).json({
@@ -668,15 +681,25 @@ export function requestOtp(req: Request, res: Response): void {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + OTP_TTL_MS).toISOString();
 
-  db.prepare(
-    'UPDATE otp_challenges SET consumed_at = ? WHERE channel = ? AND contact_normalized = ? AND consumed_at IS NULL'
-  ).run(now.toISOString(), effectiveChannel, contactNormalized);
+  await execute(
+    'UPDATE otp_challenges SET consumed_at = $1 WHERE channel = $2 AND contact_normalized = $3 AND consumed_at IS NULL',
+    [now.toISOString(), effectiveChannel, contactNormalized]
+  );
 
-  db.prepare(`
-    INSERT INTO otp_challenges (
+  await execute(
+    `INSERT INTO otp_challenges (
       id, channel, contact_normalized, contact_display, code_hash, attempts, expires_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-  `).run(challengeId, effectiveChannel, contactNormalized, contactDisplay, codeHash, expiresAt, now.toISOString());
+    ) VALUES ($1, $2, $3, $4, $5, 0, $6, $7)`,
+    [
+      challengeId,
+      effectiveChannel,
+      contactNormalized,
+      contactDisplay,
+      codeHash,
+      expiresAt,
+      now.toISOString(),
+    ]
+  );
 
   const hasExternalGateway = Boolean(process.env.WHATSAPP_API_TOKEN || process.env.SMTP_HOST);
 
@@ -689,7 +712,7 @@ export function requestOtp(req: Request, res: Response): void {
   });
 }
 
-export function verifyOtp(req: Request, res: Response): void {
+export async function verifyOtp(req: Request, res: Response): Promise<void> {
   const { challengeId, code, name } = req.body as {
     challengeId?: string;
     code?: string;
@@ -702,9 +725,10 @@ export function verifyOtp(req: Request, res: Response): void {
     return;
   }
 
-  const challenge = db
-    .prepare('SELECT * FROM otp_challenges WHERE id = ?')
-    .get(challengeId) as OtpChallengeRow | undefined;
+  const challenge = await queryOne<OtpChallengeRow>(
+    'SELECT * FROM otp_challenges WHERE id = $1',
+    [challengeId]
+  );
 
   if (!challenge) {
     res.status(404).json({ error: 'Solicitação de código não encontrada. Peça um novo código.' });
@@ -721,18 +745,23 @@ export function verifyOtp(req: Request, res: Response): void {
     return;
   }
 
-  if (challenge.attempts >= OTP_MAX_ATTEMPTS) {
+  if (Number(challenge.attempts) >= OTP_MAX_ATTEMPTS) {
     res.status(429).json({ error: 'Limite de tentativas excedido. Solicite um novo código.' });
     return;
   }
 
   const expectedHash = Buffer.from(challenge.code_hash, 'hex');
   const providedHash = Buffer.from(hashOtpCode(challenge.id, cleanCode), 'hex');
-  const isMatch = expectedHash.length === providedHash.length && crypto.timingSafeEqual(expectedHash, providedHash);
+  const isMatch =
+    expectedHash.length === providedHash.length &&
+    crypto.timingSafeEqual(expectedHash, providedHash);
 
   if (!isMatch) {
-    const nextAttempts = challenge.attempts + 1;
-    db.prepare('UPDATE otp_challenges SET attempts = ? WHERE id = ?').run(nextAttempts, challenge.id);
+    const nextAttempts = Number(challenge.attempts) + 1;
+    await execute('UPDATE otp_challenges SET attempts = $1 WHERE id = $2', [
+      nextAttempts,
+      challenge.id,
+    ]);
     const remaining = Math.max(0, OTP_MAX_ATTEMPTS - nextAttempts);
     res.status(401).json({
       error:
@@ -744,26 +773,24 @@ export function verifyOtp(req: Request, res: Response): void {
   }
 
   const nowIso = new Date().toISOString();
-  const consumeResult = db
-    .prepare('UPDATE otp_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL')
-    .run(nowIso, challenge.id);
+  const consumeResult = await execute(
+    'UPDATE otp_challenges SET consumed_at = $1 WHERE id = $2 AND consumed_at IS NULL',
+    [nowIso, challenge.id]
+  );
 
-  if (consumeResult.changes === 0) {
+  if (consumeResult.rowCount === 0) {
     res.status(410).json({ error: 'Este código já foi utilizado.' });
     return;
   }
 
-  const selectCols = USER_SELECT_COLS;
-
   let user: UserRow | undefined;
   if (challenge.channel === 'email') {
-    user = db
-      .prepare(`SELECT ${selectCols} FROM organizations_users WHERE LOWER(email) = ?`)
-      .get(challenge.contact_normalized) as UserRow | undefined;
+    user = await queryOne<UserRow>(
+      `SELECT ${USER_SELECT_COLS} FROM organizations_users WHERE LOWER(email) = $1`,
+      [challenge.contact_normalized]
+    );
   } else {
-    const allUsers = db
-      .prepare(`SELECT ${selectCols} FROM organizations_users`)
-      .all() as UserRow[];
+    const allUsers = await queryAll<UserRow>(`SELECT ${USER_SELECT_COLS} FROM organizations_users`);
     user = allUsers.find((u) => normalizePhoneDigits(u.phone) === challenge.contact_normalized);
   }
 
@@ -776,18 +803,25 @@ export function verifyOtp(req: Request, res: Response): void {
         : `${challenge.contact_normalized}@whatsapp.auditaobra.app`;
     const cleanPhone =
       challenge.channel === 'whatsapp' ? challenge.contact_display : '(11) 99999-0000';
-    user = createNewUserWorkspace({
-      name: name?.trim() || (challenge.channel === 'whatsapp' ? 'Gestor(a) AuditaObra' : challenge.contact_display.split('@')[0]),
+    user = await createNewUserWorkspace({
+      name:
+        name?.trim() ||
+        (challenge.channel === 'whatsapp'
+          ? 'Gestor(a) AuditaObra'
+          : challenge.contact_display.split('@')[0]),
       email: cleanEmail,
       phone: cleanPhone,
     });
   } else if (name?.trim() && user.id !== '550e8400-e29b-41d4-a716-446655440000') {
-    db.prepare('UPDATE organizations_users SET name = ? WHERE id = ?').run(name.trim(), user.id);
+    await execute('UPDATE organizations_users SET name = $1 WHERE id = $2', [
+      name.trim(),
+      user.id,
+    ]);
     user = { ...user, name: name.trim() };
   }
 
   const token = issueSessionToken(user.id);
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId: user.id,
     title: isNewUser ? 'Conta criada via verificação OTP' : 'Login validado via código OTP',
     detail: `Canal: ${challenge.channel === 'whatsapp' ? 'WhatsApp' : 'E-mail'} (${challenge.contact_display})`,
@@ -808,13 +842,24 @@ export function getMe(req: Request, res: Response): void {
   res.json({ user: req.currentUser });
 }
 
-export function logoutUser(req: Request, res: Response): void {
+export async function logoutUser(req: Request, res: Response): Promise<void> {
   const authHeader = req.headers.authorization || '';
   if (authHeader.startsWith('Bearer ')) {
-    revokeSessionToken(authHeader.slice(7).trim());
+    const token = authHeader.slice(7).trim();
+    const payload = revokeSessionToken(token);
+    if (payload?.jti) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      await execute(
+        `INSERT INTO revoked_tokens (jti, expires_at) VALUES ($1, $2)
+         ON CONFLICT (jti) DO NOTHING`,
+        [payload.jti, payload.exp]
+      );
+      await execute('DELETE FROM revoked_tokens WHERE expires_at <= $1', [nowSec]);
+    }
   }
   res.json({ ok: true });
 }
+
 export async function loginWithGoogleBackend(req: Request, res: Response): Promise<void> {
   const { email, name, avatarUrl, uid } = (req.body || {}) as {
     email?: string;
@@ -833,14 +878,16 @@ export async function loginWithGoogleBackend(req: Request, res: Response): Promi
   const cleanUid = (uid || crypto.randomUUID()).trim();
   const cleanAvatar = (avatarUrl || '').trim();
 
-  let user = db
-    .prepare(`SELECT ${USER_SELECT_COLS} FROM organizations_users WHERE LOWER(email) = ? OR uid = ?`)
-    .get(cleanEmail, cleanUid) as UserRow | undefined;
+  let user = await queryOne<UserRow>(
+    `SELECT ${USER_SELECT_COLS} FROM organizations_users WHERE LOWER(email) = $1 OR uid = $2`,
+    [cleanEmail, cleanUid]
+  );
 
   let isNewUser = false;
   if (!user) {
     isNewUser = true;
-    user = createNewUserWorkspace({
+    user = await createNewUserWorkspace({
+      uid: cleanUid,
       name: cleanName,
       email: cleanEmail,
       phone: '(11) 99999-8888',
@@ -848,20 +895,22 @@ export async function loginWithGoogleBackend(req: Request, res: Response): Promi
       nicheId: 'obras_imoveis',
       avatarUrl: cleanAvatar,
     });
-    if (cleanUid) {
-      db.prepare('UPDATE organizations_users SET uid = ? WHERE id = ?').run(cleanUid, user.id);
+  } else {
+    if (!user.uid && cleanUid) {
+      await execute('UPDATE organizations_users SET uid = $1 WHERE id = $2', [cleanUid, user.id]);
       user.uid = cleanUid;
     }
-  } else {
-    // Update name/avatar if missing
     if (!user.avatar_url && cleanAvatar) {
-      db.prepare('UPDATE organizations_users SET avatar_url = ? WHERE id = ?').run(cleanAvatar, user.id);
+      await execute('UPDATE organizations_users SET avatar_url = $1 WHERE id = $2', [
+        cleanAvatar,
+        user.id,
+      ]);
       user.avatar_url = cleanAvatar;
     }
   }
 
   const token = issueSessionToken(user.id);
-  appendAuditTrailLog({
+  await appendAuditTrailLog({
     userId: user.id,
     title: isNewUser ? 'Conta criada via Google Auth' : 'Login validado via Google Auth',
     detail: `Google Account: ${cleanEmail}`,
