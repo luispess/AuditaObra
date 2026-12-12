@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Política de Privacidade • AuditaObra</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --navy-900: #0F172A;
+      --navy-800: #1E293B;
+      --emerald: #059669;
+      --green-light: #ECFDF5;
+      --bg: #F1F5F9;
+      --surface: #FFFFFF;
+      --text: #0F172A;
+      --muted: #475569;
+      --border: #E2E8F0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 20px 14px 48px;
+    }
+    .container {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--surface);
+      border-radius: 20px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+    }
+    header {
+      background: linear-gradient(145deg, #0F172A 0%, #064E3B 55%, #00B894 100%);
+      color: #FFFFFF;
+      padding: 32px 24px;
+    }
+    .badge {
+      display: inline-block;
+      background: rgba(16, 185, 129, 0.2);
+      border: 1px solid rgba(52, 211, 153, 0.4);
+      color: #6EE7B7;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 12px;
+      border-radius: 20px;
+      margin-bottom: 10px;
+    }
+    header h1 { font-size: 24px; font-weight: 800; margin-bottom: 6px; }
+    header p { font-size: 13px; color: #CBD5E1; }
+    main { padding: 28px 24px; }
+    h2 {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--navy-900);
+      margin: 22px 0 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    h2:first-child { margin-top: 0; }
+    p, li { font-size: 14px; color: var(--muted); margin-bottom: 10px; }
+    ul { padding-left: 20px; margin-bottom: 12px; }
+    .highlight {
+      background: var(--green-light);
+      border-left: 4px solid var(--emerald);
+      padding: 14px 16px;
+      border-radius: 10px;
+      margin: 16px 0;
+      font-size: 13.5px;
+      color: #064E3B;
+    }
+    footer {
+      padding: 18px 24px;
+      background: #F8FAFC;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    a { color: var(--emerald); font-weight: 600; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <span class="badge">LGPD &amp; Google API Compliance</span>
+      <h1>Política de Privacidade — AuditaObra</h1>
+      <p>Seu Copiloto de Obra &amp; Imóvel • Domínio oficial: https://audit-mu-six.vercel.app</p>
+    </header>
+    <main>
+      <p><strong>Última atualização:</strong> 12 de dezembro de 2026</p>
+      <p>O <strong>AuditaObra</strong> ("nós", "nosso" ou "Aplicativo") respeita a privacidade dos seus usuários e protege os dados pessoais tratados em nossa plataforma, em conformidade com a Lei Geral de Proteção de Dados Pessoais (Lei nº 13.709/2018 — LGPD) e com as diretrizes de segurança do Google Cloud.</p>
+
+      <h2>1. Dados Coletados</h2>
+      <p>Para operar as funcionalidades de auditoria financeira de obras e prestação de contas, coletamos apenas os dados estritamente necessários:</p>
+      <ul>
+        <li><strong>Dados de Cadastro e Autenticação:</strong> nome, endereço de e-mail, número de telefone/WhatsApp e chave PIX informada pelo usuário para composição de relatórios de reembolso.</li>
+        <li><strong>Dados de Obras e Centros de Custo:</strong> títulos de projetos, nomes de clientes e orçamentos cadastrados pelo usuário.</li>
+        <li><strong>Documentos Financeiros Enviados:</strong> imagens, arquivos PDF e XML de notas fiscais, recibos e comprovantes de pagamento PIX submetidos voluntariamente para verificação forense (CNPJ, status de liquidação, assinatura hash SHA-256 e análise de preços).</li>
+        <li><strong>Dados de Integração Google (quando autorizados):</strong> informações básicas de perfil (nome e e-mail) via Google OAuth e, exclusivamente mediante consentimento explícito do usuário, acesso restrito aos arquivos ou pastas selecionados para backup e organização de prestação de contas.</li>
+      </ul>
+
+      <h2>2. Finalidade do Uso dos Dados</h2>
+      <ul>
+        <li>Autenticar o acesso do usuário de forma segura e isolar seus registros por conta.</li>
+        <li>Executar auditoria técnica de recibos e comprovantes (detecção de duplicidade por hash digital, identificação de PIX agendado e validação cadastral de fornecedores).</li>
+        <li>Gerar relatórios de prestação de contas e textos de cobrança sob comando do usuário.</li>
+      </ul>
+
+      <div class="highlight">
+        <strong>Compromisso de Uso Limitado (Google API Services User Data Policy):</strong><br />
+        O uso e a transferência pelo <strong>AuditaObra</strong> de informações recebidas das APIs do Google para qualquer outro aplicativo obedecerão à <em>Política de Dados do Usuário dos Serviços de API do Google</em>, incluindo os requisitos de Uso Limitado (<em>Limited Use</em>). Não vendemos, alugamos ou utilizamos dados obtidos via Google para publicidade ou treinamento de modelos públicos de IA.
+      </div>
+
+      <h2>3. Armazenamento, Segurança e Compartilhamento</h2>
+      <ul>
+        <li>Os dados estruturados são armazenados em banco de dados PostgreSQL com isolamento por usuário (Row-Level Security) e tráfego criptografado via HTTPS/TLS.</li>
+        <li>Credenciais de acesso e chaves de API são mantidas exclusivamente em ambiente servidor protegido, nunca expostas publicamente.</li>
+        <li>Não compartilhamos dados pessoais com terceiros, exceto provedores essenciais de infraestrutura em nuvem (hospedagem, banco de dados e armazenamento de arquivos) ou por obrigação legal.</li>
+      </ul>
+
+      <h2>4. Direitos do Titular e Exclusão de Dados</h2>
+      <p>Você pode solicitar a qualquer momento a confirmação, correção, exportação ou exclusão definitiva da sua conta e de todos os recibos e projetos vinculados pelo painel de <strong>Perfil</strong> do aplicativo ou enviando solicitação para nosso canal de suporte.</p>
+
+      <h2>5. Contato</h2>
+      <p>Para dúvidas sobre privacidade ou solicitações referentes à LGPD, entre em contato pelo e-mail: <strong>suporte@auditaobra.app</strong> ou acesse <a href="https://audit-mu-six.vercel.app">https://audit-mu-six.vercel.app</a>.</p>
+    </main>
+    <footer>
+      <span>© 2026 AuditaObra • Todos os direitos reservados</span>
+      <span><a href="/termos">Termos de Uso</a> • <a href="/">Voltar ao App</a></span>
+    </footer>
+  </div>
+</body>
+</html>
