@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ProfileResponse } from '../types/copiloto';
-import { apiRequest, resolveApiUrl } from '../services/apiClient';
+import { apiRequest, apiUpload, resolveApiUrl } from '../services/apiClient';
 import { getNicheById, NICHES_CATALOG } from '../../shared/niches';
 import { resizeImageFileToDataUrl } from '../utils/imageResize';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -22,6 +22,22 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  try {
+    const match = /^data:([^;]+);base64,(.+)$/i.exec(dataUrl.trim());
+    if (!match) return null;
+    const mime = match[1];
+    const binary = atob(match[2].replace(/\s+/g, ''));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
 export const PerfilScreen: React.FC<PerfilScreenProps> = ({
   data,
   loading,
@@ -31,7 +47,6 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
   onLogout,
   onNotify,
 }) => {
-
   const [name, setName] = useState('Mariana Silva');
   const [orgName, setOrgName] = useState('');
   const [nicheId, setNicheId] = useState('obras_imoveis');
@@ -46,10 +61,15 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
   const [avatarUrl, setAvatarUrl] = useState('');
   const [avatarLoadError, setAvatarLoadError] = useState(false);
 
+  const [pendingPhotoBlob, setPendingPhotoBlob] = useState<Blob | null>(null);
+  const [pendingPhotoDataUrl, setPendingPhotoDataUrl] = useState<string>('');
+  const [processingPhoto, setProcessingPhoto] = useState(false);
+
   const [ruleScheduled, setRuleScheduled] = useState(true);
   const [ruleDuplicate, setRuleDuplicate] = useState(true);
   const [ruleCnpj, setRuleCnpj] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [checkingR2, setCheckingR2] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -57,46 +77,107 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
 
+  // Prevents background fetches from wiping unsaved edits or picked photo
+  const dirtyRef = useRef(false);
+  const syncedUserIdRef = useRef<string>('');
+  const blobPreviewUrlRef = useRef<string | null>(null);
+
+  const revokePreviewBlobUrl = () => {
+    if (blobPreviewUrlRef.current) {
+      URL.revokeObjectURL(blobPreviewUrlRef.current);
+      blobPreviewUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      revokePreviewBlobUrl();
+    };
+  }, []);
+
+  const syncFormFromProfile = useCallback((profile: ProfileResponse) => {
+    revokePreviewBlobUrl();
+    setName(profile.user.name || '');
+    setOrgName(profile.user.org_name || '');
+    setNicheId(profile.user.niche_id || 'obras_imoveis');
+    setDocumentNumber(profile.user.document_number || '');
+    setBirthDate(profile.user.birth_date || '');
+    setRole(profile.user.role || 'Gestor(a)');
+    setProfessionalDoc(profile.user.professional_doc || '');
+    setPhone(profile.user.phone || '');
+    setPixType(profile.user.pix_type || 'CPF/CNPJ');
+    setPixKey(profile.user.pix_key || '');
+    setReportSignature(
+      profile.user.report_signature || `Atenciosamente, ${profile.user.name} • AuditaObra`
+    );
+    setAvatarUrl(profile.user.avatar_url || '');
+    setAvatarLoadError(false);
+    setPendingPhotoBlob(null);
+    setPendingPhotoDataUrl('');
+
+    setRuleScheduled(profile.rules.block_scheduled_pix !== 0);
+    setRuleDuplicate(profile.rules.detect_duplicate_notes !== 0);
+    setRuleCnpj(profile.rules.check_cnpj_cnae !== 0);
+  }, []);
+
   useEffect(() => {
     if (!data) return;
-    setName(data.user.name || '');
-    setOrgName(data.user.org_name || '');
-    setNicheId(data.user.niche_id || 'obras_imoveis');
-    setDocumentNumber(data.user.document_number || '');
-    setBirthDate(data.user.birth_date || '');
-    setRole(data.user.role || 'Gestor(a)');
-    setProfessionalDoc(data.user.professional_doc || '');
-    setPhone(data.user.phone || '');
-    setPixType(data.user.pix_type || 'CPF/CNPJ');
-    setPixKey(data.user.pix_key || '');
-    setReportSignature(
-      data.user.report_signature || `Atenciosamente, ${data.user.name} • AuditaObra`
-    );
-    setAvatarUrl(data.user.avatar_url || '');
-    setAvatarLoadError(false);
+    const isDifferentUser = syncedUserIdRef.current !== data.user.id;
+    if (isDifferentUser || !dirtyRef.current) {
+      syncedUserIdRef.current = data.user.id;
+      dirtyRef.current = false;
+      syncFormFromProfile(data);
+    }
+  }, [data, syncFormFromProfile]);
 
-    setRuleScheduled(data.rules.block_scheduled_pix !== 0);
-    setRuleDuplicate(data.rules.detect_duplicate_notes !== 0);
-    setRuleCnpj(data.rules.check_cnpj_cnae !== 0);
-  }, [data]);
+  const markDirty = () => {
+    dirtyRef.current = true;
+  };
 
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
+    setProcessingPhoto(true);
     try {
       const compressedDataUrl = await resizeImageFileToDataUrl(file, 512);
+      const compressedBlob = dataUrlToBlob(compressedDataUrl);
+      revokePreviewBlobUrl();
+      dirtyRef.current = true;
       setAvatarUrl(compressedDataUrl);
+      setPendingPhotoDataUrl(compressedDataUrl);
+      setPendingPhotoBlob(compressedBlob || (file.size <= 5 * 1024 * 1024 ? file : null));
       setAvatarLoadError(false);
-      onNotify('Foto carregada! Clique em Salvar para enviar para o Cloudflare R2.', 'info');
-    } catch (err) {
       onNotify(
-        err instanceof Error
-          ? err.message
-          : 'Escolha uma imagem PNG, JPG ou WEBP para sua foto de perfil.',
-        'error'
+        'Foto pronta! Clique em "Salvar Alterações do Perfil" para enviar ao Cloudflare R2.',
+        'info'
       );
+    } catch (err) {
+      // Fallback for mobile browsers where canvas decode fails on valid small JPG/PNG/WEBP
+      if (file.type.startsWith('image/') && file.size > 0 && file.size <= 5 * 1024 * 1024) {
+        revokePreviewBlobUrl();
+        const objectUrl = URL.createObjectURL(file);
+        blobPreviewUrlRef.current = objectUrl;
+        dirtyRef.current = true;
+        setAvatarUrl(objectUrl);
+        setPendingPhotoDataUrl('');
+        setPendingPhotoBlob(file);
+        setAvatarLoadError(false);
+        onNotify(
+          'Foto carregada! Clique em "Salvar Alterações do Perfil" para enviar ao Cloudflare R2.',
+          'info'
+        );
+      } else {
+        onNotify(
+          err instanceof Error
+            ? err.message
+            : 'Escolha uma imagem PNG, JPG ou WEBP (até 5 MB) para sua foto de perfil.',
+          'error'
+        );
+      }
+    } finally {
+      setProcessingPhoto(false);
     }
   };
 
@@ -106,8 +187,36 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
       onNotify('Informe seu nome completo.', 'error');
       return;
     }
+
     setSaving(true);
     try {
+      let effectiveAvatarUrl = avatarUrl;
+
+      // Step 1: If user picked a new photo, upload it cleanly to Cloudflare R2 first via multipart
+      if (pendingPhotoBlob || pendingPhotoDataUrl) {
+        let uploadedProfile: ProfileResponse | null = null;
+        if (pendingPhotoBlob) {
+          const formData = new FormData();
+          const ext = pendingPhotoBlob.type.includes('png')
+            ? 'png'
+            : pendingPhotoBlob.type.includes('webp')
+            ? 'webp'
+            : 'jpg';
+          formData.append('avatar', pendingPhotoBlob, `avatar.${ext}`);
+          uploadedProfile = await apiUpload<ProfileResponse>('/api/profile/avatar', formData);
+        } else if (pendingPhotoDataUrl) {
+          uploadedProfile = await apiRequest<ProfileResponse>('/api/profile/avatar', {
+            method: 'POST',
+            body: JSON.stringify({ avatarDataUrl: pendingPhotoDataUrl }),
+          });
+        }
+
+        if (uploadedProfile?.user.avatar_url) {
+          effectiveAvatarUrl = uploadedProfile.user.avatar_url;
+        }
+      }
+
+      // Step 2: Save all profile details + rules in PostgreSQL (preserving uploaded R2 avatar URL)
       const updated = await apiRequest<ProfileResponse>('/api/profile', {
         method: 'PUT',
         body: JSON.stringify({
@@ -122,7 +231,7 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
           pixType,
           pixKey: pixKey.trim(),
           reportSignature: reportSignature.trim(),
-          avatarUrl,
+          avatarUrl: effectiveAvatarUrl.startsWith('blob:') ? '' : effectiveAvatarUrl,
           rules: {
             block_scheduled_pix: ruleScheduled,
             detect_duplicate_notes: ruleDuplicate,
@@ -130,13 +239,33 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
           },
         }),
       });
+
+      dirtyRef.current = false;
+      syncedUserIdRef.current = updated.user.id;
+      syncFormFromProfile(updated);
       onProfileSaved(updated);
-      await onRefresh();
-      onNotify('Perfil salvo e sincronizado com o banco de dados!', 'success');
+
+      if (updated.avatarR2Meta?.exists) {
+        onNotify('Perfil salvo e foto enviada para o Cloudflare R2 ✓', 'success');
+      } else {
+        onNotify('Perfil salvo e sincronizado com o banco de dados!', 'success');
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao salvar perfil.', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleCheckR2 = async () => {
+    setCheckingR2(true);
+    try {
+      await onRefresh();
+      onNotify('Status do Cloudflare R2 atualizado.', 'info');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao verificar R2.', 'error');
+    } finally {
+      setCheckingR2(false);
     }
   };
 
@@ -193,6 +322,22 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
     ? `WhatsApp • ${phone}`
     : `E-mail • ${data?.user.email || ''}`;
 
+  const hasPendingLocalPhoto = Boolean(
+    pendingPhotoBlob || avatarUrl.startsWith('data:') || avatarUrl.startsWith('blob:')
+  );
+  const avatarR2StatusLabel = hasPendingLocalPhoto
+    ? 'Pronta para enviar ao R2 (clique em Salvar)'
+    : data?.avatarR2Meta?.exists
+    ? `Verificada no R2 ✓ (${Math.max(1, Math.round(data.avatarR2Meta.sizeBytes / 1024))} KB)`
+    : avatarUrl
+    ? 'Foto externa (salve uma nova para enviar ao R2)'
+    : 'Não enviada';
+
+  const resolvedHeroAvatarSrc =
+    avatarUrl.startsWith('data:') || avatarUrl.startsWith('blob:')
+      ? avatarUrl
+      : resolveApiUrl(avatarUrl);
+
   return (
     <section className="tab-screen space-y-4">
       <input
@@ -233,8 +378,9 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
           >
             {avatarUrl && !avatarLoadError ? (
               <img
-                src={avatarUrl.startsWith('data:') ? avatarUrl : resolveApiUrl(avatarUrl)}
+                src={resolvedHeroAvatarSrc}
                 alt={name}
+                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
                 onError={() => setAvatarLoadError(true)}
               />
@@ -242,7 +388,7 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
               <span>{getInitials(name)}</span>
             )}
             <span className="absolute bottom-0.5 right-0.5 w-6 h-6 rounded-full bg-emeraldDeep text-white text-[10px] flex items-center justify-center border-2 border-white">
-              <i className="fas fa-camera" />
+              <i className={`fas ${processingPhoto ? 'fa-spinner fa-spin' : 'fa-camera'}`} />
             </span>
           </label>
 
@@ -277,7 +423,10 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
             <input
               type="text"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                markDirty();
+                setName(e.target.value);
+              }}
               required
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand"
             />
@@ -290,7 +439,10 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
             <input
               type="text"
               value={orgName}
-              onChange={(e) => setOrgName(e.target.value)}
+              onChange={(e) => {
+                markDirty();
+                setOrgName(e.target.value);
+              }}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand"
             />
           </div>
@@ -303,7 +455,10 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
               <input
                 type="text"
                 value={documentNumber}
-                onChange={(e) => setDocumentNumber(e.target.value)}
+                onChange={(e) => {
+                  markDirty();
+                  setDocumentNumber(e.target.value);
+                }}
                 placeholder="000.000.000-00"
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand"
               />
@@ -315,7 +470,10 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
               <input
                 type="date"
                 value={birthDate}
-                onChange={(e) => setBirthDate(e.target.value)}
+                onChange={(e) => {
+                  markDirty();
+                  setBirthDate(e.target.value);
+                }}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand"
               />
             </div>
@@ -329,6 +487,7 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
               value={nicheId}
               onChange={(e) => {
                 const next = e.target.value;
+                markDirty();
                 setNicheId(next);
                 setRole(getNicheById(next).defaultRole);
               }}
@@ -350,7 +509,10 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
               type="text"
               placeholder={currentNiche.officialDocPlaceholder}
               value={professionalDoc}
-              onChange={(e) => setProfessionalDoc(e.target.value)}
+              onChange={(e) => {
+                markDirty();
+                setProfessionalDoc(e.target.value);
+              }}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand"
             />
           </div>
@@ -362,7 +524,10 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
             <input
               type="tel"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => {
+                markDirty();
+                setPhone(e.target.value);
+              }}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand"
             />
           </div>
@@ -385,7 +550,10 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
               </label>
               <select
                 value={pixType}
-                onChange={(e) => setPixType(e.target.value)}
+                onChange={(e) => {
+                  markDirty();
+                  setPixType(e.target.value);
+                }}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand"
               >
                 <option value="CPF/CNPJ">CPF / CNPJ</option>
@@ -401,7 +569,10 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
               <input
                 type="text"
                 value={pixKey}
-                onChange={(e) => setPixKey(e.target.value)}
+                onChange={(e) => {
+                  markDirty();
+                  setPixKey(e.target.value);
+                }}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand"
               />
             </div>
@@ -414,7 +585,10 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
             <input
               type="text"
               value={reportSignature}
-              onChange={(e) => setReportSignature(e.target.value)}
+              onChange={(e) => {
+                markDirty();
+                setReportSignature(e.target.value);
+              }}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emeraldBrand"
             />
           </div>
@@ -441,7 +615,10 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
               <input
                 type="checkbox"
                 checked={ruleScheduled}
-                onChange={(e) => setRuleScheduled(e.target.checked)}
+                onChange={(e) => {
+                  markDirty();
+                  setRuleScheduled(e.target.checked);
+                }}
               />
               <span className="profile-slider" />
             </label>
@@ -458,7 +635,10 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
               <input
                 type="checkbox"
                 checked={ruleDuplicate}
-                onChange={(e) => setRuleDuplicate(e.target.checked)}
+                onChange={(e) => {
+                  markDirty();
+                  setRuleDuplicate(e.target.checked);
+                }}
               />
               <span className="profile-slider" />
             </label>
@@ -475,7 +655,10 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
               <input
                 type="checkbox"
                 checked={ruleCnpj}
-                onChange={(e) => setRuleCnpj(e.target.checked)}
+                onChange={(e) => {
+                  markDirty();
+                  setRuleCnpj(e.target.checked);
+                }}
               />
               <span className="profile-slider" />
             </label>
@@ -487,7 +670,7 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <div className="w-7 h-7 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center text-xs shrink-0">
-                <i className="fas fa-cloud-check" />
+                <i className="fas fa-cloud-arrow-up" />
               </div>
               <div className="min-w-0">
                 <h3 className="font-display font-bold text-xs text-slate-900">
@@ -502,25 +685,24 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onRefresh()}
+              onClick={handleCheckR2}
+              disabled={checkingR2}
               className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[10px] cursor-pointer"
             >
-              <i className="fas fa-rotate mr-1" /> Checar R2
+              <i className={`fas ${checkingR2 ? 'fa-spinner fa-spin' : 'fa-rotate'} mr-1`} /> Checar R2
             </button>
           </div>
 
           <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 text-[10.5px] flex items-center justify-between gap-2">
-            <span className="text-slate-600 font-medium">Foto de Perfil no R2:</span>
+            <span className="text-slate-600 font-medium shrink-0">Foto de Perfil no R2:</span>
             <span
-              className={`font-mono font-bold ${
-                data?.avatarR2Meta?.exists ? 'text-emeraldDeep' : 'text-amber-600'
+              className={`font-mono font-bold text-right ${
+                data?.avatarR2Meta?.exists && !hasPendingLocalPhoto
+                  ? 'text-emeraldDeep'
+                  : 'text-amber-600'
               }`}
             >
-              {data?.avatarR2Meta?.exists
-                ? `Verificada ✓ (${Math.max(1, Math.round(data.avatarR2Meta.sizeBytes / 1024))} KB)`
-                : avatarUrl
-                ? 'Aguardando salvar'
-                : 'Não enviada'}
+              {avatarR2StatusLabel}
             </span>
           </div>
 
@@ -550,17 +732,29 @@ export const PerfilScreen: React.FC<PerfilScreenProps> = ({
 
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || processingPhoto}
           className="w-full py-3 rounded-xl bg-gradient-to-r from-emeraldBrand to-emeraldDeep text-white font-bold text-xs shadow-md flex items-center justify-center gap-2 cursor-pointer"
         >
           <i className={`fas ${saving ? 'fa-spinner fa-spin' : 'fa-check'}`} />
-          <span>{saving ? 'Salvando no banco...' : 'Salvar Alterações do Perfil'}</span>
+          <span>
+            {saving
+              ? hasPendingLocalPhoto
+                ? 'Enviando foto ao R2 e salvando...'
+                : 'Salvando no banco...'
+              : 'Salvar Alterações do Perfil'}
+          </span>
         </button>
 
         {avatarUrl && (
           <button
             type="button"
-            onClick={() => setAvatarUrl('')}
+            onClick={() => {
+              revokePreviewBlobUrl();
+              markDirty();
+              setAvatarUrl('');
+              setPendingPhotoBlob(null);
+              setPendingPhotoDataUrl('');
+            }}
             className="w-full py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs cursor-pointer"
           >
             Restaurar Iniciais Padrão

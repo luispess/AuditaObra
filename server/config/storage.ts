@@ -485,7 +485,7 @@ function listMirrorPrefixRecursive(prefix: string): StoredObjectListItem[] {
 }
 
 export async function listUserObjectsInStorage(userId: string): Promise<R2StorageOverview> {
-  const safeUserId = userId.replace(/[^a-zA-Z0-9-]/g, '');
+  const safeUserId = userId.replace(/[^a-zA-Z0-9_-]/g, '');
   const prefixes = [
     `avatars/${safeUserId}/`,
     `receipts/${safeUserId}/`,
@@ -564,7 +564,7 @@ export async function listUserObjectsInStorage(userId: string): Promise<R2Storag
 }
 
 export function isUserOwnedStorageKey(userId: string, rawKey: string): boolean {
-  const safeUserId = userId.replace(/[^a-zA-Z0-9-]/g, '');
+  const safeUserId = userId.replace(/[^a-zA-Z0-9_-]/g, '');
   let normalized = '';
   try {
     normalized = normalizeObjectKey(rawKey);
@@ -645,33 +645,38 @@ export async function readStoredBuffer(storageKey: string): Promise<Buffer | nul
   return obj ? obj.buffer : null;
 }
 
-function validateImageMagic(buffer: Buffer, declaredSubtype: string): { ext: string; mime: string } | null {
-  if (
-    declaredSubtype === 'png' &&
+function detectImageMagic(buffer: Buffer, declaredSubtype?: string): { ext: string; mime: string } | null {
+  const isPng =
     buffer.length >= 4 &&
     buffer[0] === 0x89 &&
     buffer[1] === 0x50 &&
     buffer[2] === 0x4e &&
-    buffer[3] === 0x47
-  ) {
-    return { ext: 'png', mime: 'image/png' };
-  }
-  if (
-    (declaredSubtype === 'jpeg' || declaredSubtype === 'jpg') &&
-    buffer.length >= 2 &&
+    buffer[3] === 0x47;
+  const isJpeg =
+    buffer.length >= 3 &&
     buffer[0] === 0xff &&
-    buffer[1] === 0xd8
-  ) {
-    return { ext: 'jpg', mime: 'image/jpeg' };
-  }
-  if (
-    declaredSubtype === 'webp' &&
+    buffer[1] === 0xd8 &&
+    buffer[2] === 0xff;
+  const isWebp =
     buffer.length >= 12 &&
     buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
-  ) {
-    return { ext: 'webp', mime: 'image/webp' };
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+
+  const normalized = (declaredSubtype || '').toLowerCase().split(';')[0].trim();
+  if (normalized === 'png' || normalized === 'x-png') {
+    if (isPng) return { ext: 'png', mime: 'image/png' };
   }
+  if (normalized === 'jpeg' || normalized === 'jpg' || normalized === 'pjpeg') {
+    if (isJpeg) return { ext: 'jpg', mime: 'image/jpeg' };
+  }
+  if (normalized === 'webp') {
+    if (isWebp) return { ext: 'webp', mime: 'image/webp' };
+  }
+
+  // Fallback: trust verified magic bytes (handles Android pickers sending generic image/* or octet-stream)
+  if (isPng) return { ext: 'png', mime: 'image/png' };
+  if (isJpeg) return { ext: 'jpg', mime: 'image/jpeg' };
+  if (isWebp) return { ext: 'webp', mime: 'image/webp' };
   return null;
 }
 
@@ -679,22 +684,28 @@ export async function saveAvatarDataUrl(
   userId: string,
   dataUrl: string
 ): Promise<{ avatarUrl: string; storageKey: string }> {
-  const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl.trim());
+  const match = /^data:image\/([a-z0-9.+-]+)(?:;[a-z0-9=_-]+)*;base64,([\s\S]+)$/i.exec(
+    dataUrl.trim()
+  );
   if (!match) {
     throw new Error('Formato de foto inválido. Envie PNG, JPG ou WEBP.');
   }
   const declaredSubtype = match[1].toLowerCase();
-  const buffer = Buffer.from(match[2], 'base64');
-  if (buffer.length === 0 || buffer.length > 2 * 1024 * 1024) {
-    throw new Error('Tamanho da foto excede o limite de 2 MB.');
+  const base64Payload = match[2].replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/=]+$/.test(base64Payload)) {
+    throw new Error('Conteúdo Base64 da foto inválido.');
+  }
+  const buffer = Buffer.from(base64Payload, 'base64');
+  if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+    throw new Error('Tamanho da foto excede o limite de 5 MB.');
   }
 
-  const magic = validateImageMagic(buffer, declaredSubtype);
+  const magic = detectImageMagic(buffer, declaredSubtype);
   if (!magic) {
-    throw new Error('Conteúdo de imagem inválido ou corrompido.');
+    throw new Error('Conteúdo de imagem inválido ou corrompido. Envie PNG, JPG ou WEBP.');
   }
 
-  const safeUserId = userId.replace(/[^a-zA-Z0-9-]/g, '');
+  const safeUserId = userId.replace(/[^a-zA-Z0-9_-]/g, '');
   const fileName = `${crypto.randomUUID()}.${magic.ext}`;
   const storageKey = `avatars/${safeUserId}/${fileName}`;
   await putObjectToStorage(storageKey, buffer, magic.mime);
@@ -709,12 +720,15 @@ export async function saveAvatarBuffer(
   buffer: Buffer,
   mimeType: string
 ): Promise<{ avatarUrl: string; storageKey: string }> {
-  const subtype = mimeType.replace(/^image\//i, '').toLowerCase();
-  const magic = validateImageMagic(buffer, subtype);
+  if (!buffer || buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+    throw new Error('Tamanho da foto inválido ou acima de 5 MB.');
+  }
+  const subtype = (mimeType || '').replace(/^image\//i, '').toLowerCase();
+  const magic = detectImageMagic(buffer, subtype);
   if (!magic) {
     throw new Error('Conteúdo de imagem inválido. Envie PNG, JPG ou WEBP.');
   }
-  const safeUserId = userId.replace(/[^a-zA-Z0-9-]/g, '');
+  const safeUserId = userId.replace(/[^a-zA-Z0-9_-]/g, '');
   const fileName = `${crypto.randomUUID()}.${magic.ext}`;
   const storageKey = `avatars/${safeUserId}/${fileName}`;
   await putObjectToStorage(storageKey, buffer, magic.mime);
@@ -727,7 +741,9 @@ export async function saveAvatarBuffer(
 export function toBrowserAvatarUrl(avatarUrl?: string | null): string {
   const raw = (avatarUrl || '').trim();
   if (!raw) return '';
-  const match = /(?:^|\/)(avatars\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(?:png|jpg|jpeg|webp))$/i.exec(raw);
+  const match = /(?:^|\/)(avatars\/[a-zA-Z0-9_-]{6,80}\/[0-9a-f-]{36}\.(?:png|jpg|jpeg|webp))$/i.exec(
+    raw
+  );
   if (match) {
     return `/api/media/${match[1]}`;
   }
@@ -736,7 +752,7 @@ export function toBrowserAvatarUrl(avatarUrl?: string | null): string {
 
 export function extractAvatarStorageKey(avatarUrl?: string | null): string | null {
   if (!avatarUrl) return null;
-  const match = /(?:^|\/)(avatars\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(?:png|jpg|jpeg|webp))$/i.exec(
+  const match = /(?:^|\/)(avatars\/[a-zA-Z0-9_-]{6,80}\/[0-9a-f-]{36}\.(?:png|jpg|jpeg|webp))$/i.exec(
     avatarUrl.trim()
   );
   if (match) return match[1];

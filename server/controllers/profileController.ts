@@ -1,10 +1,13 @@
+import crypto from 'crypto';
 import { Request, Response } from 'express';
 import { execute, queryOne, withTransaction } from '../config/database.ts';
 import {
   deleteObjectFromStorage,
   extractAvatarStorageKey,
   headObjectInStorage,
+  isUserOwnedStorageKey,
   listUserObjectsInStorage,
+  saveAvatarBuffer,
   saveAvatarDataUrl,
   toBrowserAvatarUrl,
 } from '../config/storage.ts';
@@ -99,6 +102,71 @@ export async function getUserProfile(req: Request, res: Response): Promise<void>
     return;
   }
   res.json(payload);
+}
+
+export async function uploadUserAvatar(req: Request, res: Response): Promise<void> {
+  const userId = req.currentUser!.id;
+  const current = await queryOne<{ name: string; avatar_url: string | null }>(
+    'SELECT name, avatar_url FROM organizations_users WHERE id = $1',
+    [userId]
+  );
+
+  if (!current) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
+
+  let stored: { avatarUrl: string; storageKey: string };
+  try {
+    if (req.file && req.file.buffer && req.file.buffer.length > 0) {
+      stored = await saveAvatarBuffer(
+        userId,
+        req.file.buffer,
+        req.file.mimetype || 'image/jpeg'
+      );
+    } else if (typeof req.body?.avatarDataUrl === 'string' && req.body.avatarDataUrl.trim()) {
+      stored = await saveAvatarDataUrl(userId, req.body.avatarDataUrl);
+    } else {
+      res.status(400).json({ error: 'Nenhuma imagem de perfil enviada.' });
+      return;
+    }
+  } catch (err) {
+    res.status(400).json({
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Formato ou tamanho da foto de perfil inválido (PNG/JPG/WEBP até 5 MB).',
+    });
+    return;
+  }
+
+  try {
+    await execute('UPDATE organizations_users SET avatar_url = $1 WHERE id = $2', [
+      stored.avatarUrl,
+      userId,
+    ]);
+  } catch (err) {
+    await deleteObjectFromStorage(stored.storageKey);
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Erro ao salvar referência da foto no banco.',
+    });
+    return;
+  }
+
+  const oldKey = extractAvatarStorageKey(current.avatar_url);
+  if (oldKey && oldKey !== stored.storageKey) {
+    await deleteObjectFromStorage(oldKey);
+  }
+
+  await appendAuditTrailLog({
+    userId,
+    title: 'Foto de perfil enviada para o Cloudflare R2',
+    detail: `Objeto armazenado: ${stored.storageKey}`,
+    statusType: 'success',
+    actor: current.name,
+  });
+
+  res.json(await buildProfileResponse(userId));
 }
 
 export async function updateUserProfile(req: Request, res: Response): Promise<void> {
@@ -201,7 +269,9 @@ export async function updateUserProfile(req: Request, res: Response): Promise<vo
   let shouldDeleteOldAvatar = false;
 
   if (avatarUrl !== undefined) {
-    const cleanAvatar = avatarUrl.trim();
+    const cleanAvatar = typeof avatarUrl === 'string' ? avatarUrl.trim() : '';
+    const candidateKey = extractAvatarStorageKey(cleanAvatar);
+
     if (cleanAvatar === '') {
       nextAvatar = '';
       shouldDeleteOldAvatar = true;
@@ -210,7 +280,11 @@ export async function updateUserProfile(req: Request, res: Response): Promise<vo
       cleanAvatar === toBrowserAvatarUrl(current.avatar_url)
     ) {
       nextAvatar = toBrowserAvatarUrl(current.avatar_url);
-    } else if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(cleanAvatar)) {
+    } else if (candidateKey && isUserOwnedStorageKey(userId, candidateKey)) {
+      nextAvatar = toBrowserAvatarUrl(cleanAvatar);
+    } else if (/^https?:\/\//i.test(cleanAvatar)) {
+      nextAvatar = cleanAvatar.slice(0, 500);
+    } else if (/^data:image\//i.test(cleanAvatar)) {
       try {
         const stored = await saveAvatarDataUrl(userId, cleanAvatar);
         nextAvatar = stored.avatarUrl;
@@ -221,13 +295,13 @@ export async function updateUserProfile(req: Request, res: Response): Promise<vo
           error:
             err instanceof Error
               ? err.message
-              : 'Formato ou tamanho da foto de perfil inválido (PNG/JPG/WEBP até 2 MB).',
+              : 'Formato ou tamanho da foto de perfil inválido (PNG/JPG/WEBP até 5 MB).',
         });
         return;
       }
     } else {
       res.status(400).json({
-        error: 'Formato ou tamanho da foto de perfil inválido (PNG/JPG/WEBP até 2 MB).',
+        error: 'Formato ou tamanho da foto de perfil inválido (PNG/JPG/WEBP até 5 MB).',
       });
       return;
     }
@@ -293,6 +367,22 @@ export async function updateUserProfile(req: Request, res: Response): Promise<vo
                 : currentRules.check_cnpj_cnae,
               now,
               userId,
+            ]
+          );
+        } else {
+          await tx.execute(
+            `INSERT INTO org_rules_and_badges (
+               id, user_id, block_scheduled_pix, check_cnpj_cnae, alert_overprice_above_10,
+               overprice_threshold_pct, detect_personal_items, detect_duplicate_notes,
+               badges_json, challenges_json, rewards_json, updated_at
+             ) VALUES ($1, $2, $3, $4, 1, 10, 1, $5, '[]', '[]', '[]', $6)`,
+            [
+              crypto.randomUUID(),
+              userId,
+              rules.block_scheduled_pix !== false ? 1 : 0,
+              rules.check_cnpj_cnae !== false ? 1 : 0,
+              rules.detect_duplicate_notes !== false ? 1 : 0,
+              now,
             ]
           );
         }

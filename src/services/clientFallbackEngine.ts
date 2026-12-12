@@ -884,17 +884,131 @@ export async function handleClientFallbackRequest<T>(
     return { ok: true, has_password: state.user.has_password } as unknown as T;
   }
 
+  // PROFILE AVATAR (fallback)
+  if (pathname === '/api/profile/avatar' && method === 'POST') {
+    if (body.avatarDataUrl) {
+      state.user.avatar_url = String(body.avatarDataUrl);
+      saveStore(store);
+    }
+    const profileRes: ProfileResponse = {
+      user: {
+        id: state.user.id,
+        name: state.user.name,
+        email: state.user.email,
+        role: state.user.role,
+        phone: state.user.phone,
+        professional_doc: state.user.professional_doc || '',
+        pix_type: state.user.pix_type || 'CPF/CNPJ',
+        pix_key: state.user.pix_key,
+        report_signature: state.user.report_signature || '',
+        avatar_url: state.user.avatar_url || '',
+        org_name: state.user.org_name,
+        niche_id: state.user.niche_id || 'obras_imoveis',
+        document_number: state.user.document_number || '',
+        birth_date: state.user.birth_date || '',
+        has_password: Boolean(state.user.has_password),
+        xp_total: state.user.xp_total,
+        level: state.user.level,
+      },
+      rules: state.rules,
+    };
+    return profileRes as unknown as T;
+  }
+
   // PROFILE
   if (pathname === '/api/profile') {
     if (method === 'PUT') {
+      const nextRules = body.rules as
+        | {
+            block_scheduled_pix?: boolean;
+            detect_duplicate_notes?: boolean;
+            check_cnpj_cnae?: boolean;
+          }
+        | undefined;
+
       state.user = {
         ...state.user,
-        name: String(body.name || state.user.name),
-        phone: String(body.phone || state.user.phone),
-        org_name: String(body.org_name || state.user.org_name),
-        pix_key: String(body.pix_key || state.user.pix_key),
-        report_signature: String(body.report_signature || state.user.report_signature || ''),
+        name: body.name !== undefined ? String(body.name) : state.user.name,
+        phone: body.phone !== undefined ? String(body.phone) : state.user.phone,
+        org_name:
+          body.orgName !== undefined
+            ? String(body.orgName)
+            : body.org_name !== undefined
+            ? String(body.org_name)
+            : state.user.org_name,
+        niche_id:
+          body.nicheId !== undefined
+            ? String(body.nicheId)
+            : body.niche_id !== undefined
+            ? String(body.niche_id)
+            : state.user.niche_id,
+        document_number:
+          body.documentNumber !== undefined
+            ? String(body.documentNumber)
+            : body.document_number !== undefined
+            ? String(body.document_number)
+            : state.user.document_number,
+        birth_date:
+          body.birthDate !== undefined
+            ? String(body.birthDate)
+            : body.birth_date !== undefined
+            ? String(body.birth_date)
+            : state.user.birth_date,
+        role: body.role !== undefined ? String(body.role) : state.user.role,
+        professional_doc:
+          body.professionalDoc !== undefined
+            ? String(body.professionalDoc)
+            : body.professional_doc !== undefined
+            ? String(body.professional_doc)
+            : state.user.professional_doc,
+        pix_type:
+          body.pixType !== undefined
+            ? String(body.pixType)
+            : body.pix_type !== undefined
+            ? String(body.pix_type)
+            : state.user.pix_type,
+        pix_key:
+          body.pixKey !== undefined
+            ? String(body.pixKey)
+            : body.pix_key !== undefined
+            ? String(body.pix_key)
+            : state.user.pix_key,
+        report_signature:
+          body.reportSignature !== undefined
+            ? String(body.reportSignature)
+            : body.report_signature !== undefined
+            ? String(body.report_signature)
+            : state.user.report_signature || '',
+        avatar_url:
+          body.avatarUrl !== undefined
+            ? String(body.avatarUrl)
+            : body.avatar_url !== undefined
+            ? String(body.avatar_url)
+            : state.user.avatar_url,
       };
+      if (nextRules) {
+        state.rules = {
+          ...state.rules,
+          block_scheduled_pix:
+            nextRules.block_scheduled_pix !== undefined
+              ? nextRules.block_scheduled_pix
+                ? 1
+                : 0
+              : state.rules.block_scheduled_pix,
+          detect_duplicate_notes:
+            nextRules.detect_duplicate_notes !== undefined
+              ? nextRules.detect_duplicate_notes
+                ? 1
+                : 0
+              : state.rules.detect_duplicate_notes,
+          check_cnpj_cnae:
+            nextRules.check_cnpj_cnae !== undefined
+              ? nextRules.check_cnpj_cnae
+                ? 1
+                : 0
+              : state.rules.check_cnpj_cnae,
+        };
+      }
       saveStore(store);
     }
     const profileRes: ProfileResponse = {

@@ -52,6 +52,9 @@ export function resolveApiUrl(url: string): string {
 
 export function setAuthToken(token: string | null): void {
   inMemoryAuthToken = token;
+  if (token && !token.startsWith('local-')) {
+    fallbackModeActive = false;
+  }
 }
 
 export function getAuthToken(): string | null {
@@ -140,7 +143,10 @@ async function resilientFetch(url: string, options?: RequestInit): Promise<Respo
 }
 
 export async function apiRequest<T>(url: string, options?: RequestInit): Promise<T> {
-  if (fallbackModeActive || (inMemoryAuthToken && inMemoryAuthToken.startsWith('local-'))) {
+  const isLocalOfflineToken = Boolean(inMemoryAuthToken && inMemoryAuthToken.startsWith('local-'));
+  const hasRealBackendSession = Boolean(inMemoryAuthToken && !isLocalOfflineToken);
+
+  if (isLocalOfflineToken || (fallbackModeActive && !hasRealBackendSession)) {
     return handleClientFallbackRequest<T>(url, options, inMemoryAuthToken);
   }
 
@@ -157,8 +163,13 @@ export async function apiRequest<T>(url: string, options?: RequestInit): Promise
     });
   } catch (err) {
     if (err instanceof ApiTransportBlockedError) {
-      fallbackModeActive = true;
-      return handleClientFallbackRequest<T>(url, options, inMemoryAuthToken);
+      if (!hasRealBackendSession) {
+        fallbackModeActive = true;
+        return handleClientFallbackRequest<T>(url, options, inMemoryAuthToken);
+      }
+      throw new Error(
+        'Não foi possível conectar ao servidor da API. Verifique sua internet e tente novamente.'
+      );
     }
     throw err;
   }
@@ -172,8 +183,12 @@ export async function apiRequest<T>(url: string, options?: RequestInit): Promise
   const looksLikeHtml = contentType.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(rawText);
 
   if (!res.ok) {
-    // If Vercel static fallback / iframe cookie bridge returned HTML 404/405/302 for /api/*, use client fallback
-    if (looksLikeHtml && (res.status === 404 || res.status === 405 || rawText.includes('__cookie_check') || rawText.includes('_aistudio-iframe'))) {
+    // Only use client fallback when unauthenticated / static-preview without real session
+    if (
+      !hasRealBackendSession &&
+      looksLikeHtml &&
+      (res.status === 404 || res.status === 405 || rawText.includes('__cookie_check') || rawText.includes('_aistudio-iframe'))
+    ) {
       fallbackModeActive = true;
       return handleClientFallbackRequest<T>(url, options, inMemoryAuthToken);
     }
@@ -193,9 +208,14 @@ export async function apiRequest<T>(url: string, options?: RequestInit): Promise
   }
 
   if (looksLikeHtml) {
-    fallbackModeActive = true;
-    return handleClientFallbackRequest<T>(url, options, inMemoryAuthToken);
+    if (!hasRealBackendSession) {
+      fallbackModeActive = true;
+      return handleClientFallbackRequest<T>(url, options, inMemoryAuthToken);
+    }
+    throw new Error('O servidor retornou HTML inesperado. Aguarde um instante e tente novamente.');
   }
+
+  fallbackModeActive = false;
 
   try {
     return JSON.parse(rawText) as T;

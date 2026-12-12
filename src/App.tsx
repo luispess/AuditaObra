@@ -111,8 +111,10 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  const authUserId = authUser?.id || '';
+
   const fetchDashboard = useCallback(async () => {
-    if (!authUser) return;
+    if (!authUserId) return;
     setLoadingMap((p) => ({ ...p, dashboard: true }));
     try {
       const res = await apiRequest<DashboardSummary>('/api/dashboard/summary');
@@ -125,11 +127,11 @@ export default function App() {
     } finally {
       setLoadingMap((p) => ({ ...p, dashboard: false }));
     }
-  }, [authUser, notify]);
+  }, [authUserId, notify]);
 
   const fetchReceiptSection = useCallback(
     async (receiptIdOverride?: string) => {
-      if (!authUser) return;
+      if (!authUserId) return;
       setLoadingMap((p) => ({ ...p, recibo: true }));
       try {
         const listRes = await apiRequest<{ receipts: ReceiptRecord[] }>('/api/receipts');
@@ -154,12 +156,12 @@ export default function App() {
         setLoadingMap((p) => ({ ...p, recibo: false }));
       }
     },
-    [authUser, selectedReceiptId, notify]
+    [authUserId, selectedReceiptId, notify]
   );
 
   const fetchAudit = useCallback(
     async (filterOverride?: string) => {
-      if (!authUser) return;
+      if (!authUserId) return;
       const f = filterOverride || auditFilter;
       setLoadingMap((p) => ({ ...p, auditar: true }));
       try {
@@ -173,12 +175,12 @@ export default function App() {
         setLoadingMap((p) => ({ ...p, auditar: false }));
       }
     },
-    [authUser, auditFilter, notify]
+    [authUserId, auditFilter, notify]
   );
 
   const fetchAssistant = useCallback(
     async (projectIdOverride?: string) => {
-      if (!authUser) return;
+      if (!authUserId) return;
       const projId = projectIdOverride ?? (assistantProjectId || activeProjectId);
       setLoadingMap((p) => ({ ...p, assistente: true }));
       try {
@@ -194,11 +196,11 @@ export default function App() {
         setLoadingMap((p) => ({ ...p, assistente: false }));
       }
     },
-    [authUser, assistantProjectId, activeProjectId, notify]
+    [authUserId, assistantProjectId, activeProjectId, notify]
   );
 
   const fetchGamification = useCallback(async () => {
-    if (!authUser) return;
+    if (!authUserId) return;
     setLoadingMap((p) => ({ ...p, conquistas: true }));
     try {
       const res = await apiRequest<GamificationProfileResponse>('/api/gamification/profile');
@@ -208,10 +210,10 @@ export default function App() {
     } finally {
       setLoadingMap((p) => ({ ...p, conquistas: false }));
     }
-  }, [authUser, notify]);
+  }, [authUserId, notify]);
 
   const fetchProfile = useCallback(async () => {
-    if (!authUser) return;
+    if (!authUserId) return;
     setLoadingMap((p) => ({ ...p, perfil: true }));
     try {
       const res = await apiRequest<ProfileResponse>('/api/profile');
@@ -221,10 +223,10 @@ export default function App() {
     } finally {
       setLoadingMap((p) => ({ ...p, perfil: false }));
     }
-  }, [authUser, notify]);
+  }, [authUserId, notify]);
 
   const refreshAllRelevant = useCallback(async () => {
-    if (!authUser) return;
+    if (!authUserId) return;
     await Promise.all([
       fetchDashboard(),
       fetchAudit(),
@@ -233,26 +235,27 @@ export default function App() {
       fetchGamification(),
       fetchProfile(),
     ]);
-  }, [authUser, fetchDashboard, fetchAudit, fetchReceiptSection, fetchAssistant, fetchGamification, fetchProfile]);
+  }, [authUserId, fetchDashboard, fetchAudit, fetchReceiptSection, fetchAssistant, fetchGamification, fetchProfile]);
 
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUserId) return;
     fetchDashboard();
     fetchAudit();
     fetchReceiptSection();
-  }, [authUser, fetchDashboard, fetchAudit]);
+  }, [authUserId]);
 
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUserId) return;
     if (activeTab === 'recibo') fetchReceiptSection();
     if (activeTab === 'auditar') fetchAudit();
     if (activeTab === 'assistente') fetchAssistant();
     if (activeTab === 'conquistas') fetchGamification();
     if (activeTab === 'perfil') fetchProfile();
-  }, [authUser, activeTab]);
+  }, [authUserId, activeTab]);
 
   const handleProfileSaved = (updated: ProfileResponse) => {
     setProfileData(updated);
+    setHeaderAvatarError(false);
     setAuthUser((prev) =>
       prev
         ? {
@@ -273,6 +276,30 @@ export default function App() {
           }
         : prev
     );
+    setDashboardData((prev) =>
+      prev
+        ? {
+            ...prev,
+            user: {
+              ...prev.user,
+              name: updated.user.name,
+              role: updated.user.role,
+              phone: updated.user.phone,
+              pix_key: updated.user.pix_key,
+              pix_type: updated.user.pix_type,
+              professional_doc: updated.user.professional_doc,
+              report_signature: updated.user.report_signature,
+              avatar_url: updated.user.avatar_url,
+              org_name: updated.user.org_name,
+              niche_id: updated.user.niche_id,
+              document_number: updated.user.document_number,
+              birth_date: updated.user.birth_date,
+            },
+          }
+        : prev
+    );
+    void fetchDashboard();
+    void fetchAudit();
   };
 
   const handleAuthenticated = (session: AuthSessionResponse) => {
@@ -480,6 +507,7 @@ export default function App() {
                           <img
                             src={displayAvatar}
                             alt={displayName}
+                            referrerPolicy="no-referrer"
                             className="w-full h-full object-cover"
                             onError={() => setHeaderAvatarError(true)}
                           />

@@ -60,6 +60,7 @@ import {
   getUserProfile,
   updateUserPassword,
   updateUserProfile,
+  uploadUserAvatar,
 } from '../controllers/profileController.ts';
 
 function asyncHandler(
@@ -73,6 +74,11 @@ function asyncHandler(
 const audioUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+});
+
+const avatarUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
 });
 
 export const apiRouter = Router();
@@ -173,7 +179,7 @@ apiRouter.get(
   asyncHandler(async (req, res) => {
     const { userId, fileName } = req.params;
     if (
-      !/^[0-9a-f-]{36}$/i.test(userId) ||
+      !/^[a-zA-Z0-9_-]{6,80}$/.test(userId) ||
       !/^[0-9a-f-]{36}\.(png|jpg|jpeg|webp)$/i.test(fileName)
     ) {
       res.status(400).json({ error: 'Identificador de imagem inválido.' });
@@ -300,6 +306,7 @@ apiRouter.get(
 
 apiRouter.get('/profile', asyncHandler(getUserProfile));
 apiRouter.put('/profile', asyncHandler(updateUserProfile));
+apiRouter.post('/profile/avatar', avatarUpload.single('avatar'), asyncHandler(uploadUserAvatar));
 apiRouter.put('/profile/password', asyncHandler(updateUserPassword));
 
 // Dashboard & Projects

@@ -427,12 +427,9 @@ export async function registerUser(req: Request, res: Response): Promise<void> {
     res.status(400).json({ error: 'Envie uma foto sua ou da sua empresa para concluir o cadastro.' });
     return;
   }
-  if (
-    !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(cleanAvatar) ||
-    cleanAvatar.length > 2_800_000
-  ) {
+  if (!/^data:image\//i.test(cleanAvatar) || cleanAvatar.length > 7_000_000) {
     res.status(400).json({
-      error: 'Formato ou tamanho de foto inválido (envie PNG, JPG ou WEBP até 2 MB).',
+      error: 'Formato ou tamanho de foto inválido (envie PNG, JPG ou WEBP até 5 MB).',
     });
     return;
   }
