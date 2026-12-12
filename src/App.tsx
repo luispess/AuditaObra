@@ -36,9 +36,25 @@ function getInitials(name?: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+const STORAGE_AUTH_TOKEN_KEY = 'auditaobra_auth_token_v1';
+const STORAGE_AUTH_USER_KEY = 'auditaobra_auth_user_v1';
+
 export default function App() {
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
-  const [playSplash, setPlaySplash] = useState<boolean>(true);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const savedUser = window.localStorage.getItem(STORAGE_AUTH_USER_KEY);
+      const savedToken = window.localStorage.getItem(STORAGE_AUTH_TOKEN_KEY);
+      if (savedUser && savedToken) {
+        setAuthToken(savedToken);
+        return JSON.parse(savedUser) as AuthUser;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+  const [playSplash, setPlaySplash] = useState<boolean>(() => !authUser);
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [viewportMode, setViewportMode] = useState<'mobile' | 'fullscreen'>('mobile');
   const [headerAvatarError, setHeaderAvatarError] = useState(false);
@@ -83,6 +99,14 @@ export default function App() {
 
   const clearSessionState = useCallback(() => {
     setAuthToken(null);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(STORAGE_AUTH_TOKEN_KEY);
+        window.localStorage.removeItem(STORAGE_AUTH_USER_KEY);
+      } catch {
+        // ignore
+      }
+    }
     setAuthUser(null);
     setDashboardData(null);
     setActiveProjectId('');
@@ -305,6 +329,14 @@ export default function App() {
   const handleAuthenticated = (session: AuthSessionResponse) => {
     setAuthToken(session.token);
     setAuthUser(session.user);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(STORAGE_AUTH_TOKEN_KEY, session.token);
+        window.localStorage.setItem(STORAGE_AUTH_USER_KEY, JSON.stringify(session.user));
+      } catch {
+        // ignore
+      }
+    }
     setActiveTab('dashboard');
     notify(`Bem-vindo(a), ${session.user.name}!`, 'success');
   };
