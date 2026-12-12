@@ -5,13 +5,19 @@ import { apiRouter } from './routes/api.ts';
 
 let cachedApiApp: Express | null = null;
 let initPromise: Promise<void> | null = null;
+let backendInitialized = false;
+let lastInitError: string | null = null;
 
 export function ensureBackendInitialized(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
       await initDatabase();
       logStorageInitialization();
+      backendInitialized = true;
+      lastInitError = null;
     })().catch((err) => {
+      backendInitialized = false;
+      lastInitError = err instanceof Error ? err.message : String(err);
       initPromise = null;
       throw err;
     });
@@ -69,19 +75,32 @@ export function createBaseApp(): Express {
     next();
   });
 
+  app.get('/api/health', async (_req: Request, res: Response) => {
+    try {
+      await ensureBackendInitialized();
+      res.json({
+        ok: true,
+        initialized: backendInitialized,
+        database: isPostgresActive() ? 'postgresql' : 'sqlite-local',
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(503).json({
+        ok: false,
+        initialized: false,
+        database: isPostgresActive() ? 'postgresql' : 'sqlite-local',
+        error: msg || lastInitError,
+        timestamp: new Date().toISOString(),
+      });
+    }
+  });
+
   // Garante que schema e seed do banco estejam inicializados antes de atender /api/*
   app.use('/api', (_req: Request, _res: Response, next: NextFunction) => {
     ensureBackendInitialized()
       .then(() => next())
       .catch(next);
-  });
-
-  app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({
-      ok: true,
-      database: isPostgresActive() ? 'postgresql' : 'sqlite-local',
-      timestamp: new Date().toISOString(),
-    });
   });
 
   app.use('/api', apiRouter);

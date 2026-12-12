@@ -42,7 +42,7 @@ export const pool: Pool | null = connectionString
       ssl: shouldEnableSsl(connectionString) ? { rejectUnauthorized: false } : false,
       max: process.env.VERCEL ? 5 : 10,
       idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 20_000,
     })
   : null;
 
@@ -544,16 +544,18 @@ function buildSchemaStatements(types: SchemaTypeMap): string[] {
       jti TEXT PRIMARY KEY,
       expires_at BIGINT NOT NULL
     )`,
-
-    `CREATE INDEX IF NOT EXISTS idx_projects_user_id ON projects(user_id)`,
-    `CREATE INDEX IF NOT EXISTS idx_receipts_user_id ON receipts(user_id)`,
-    `CREATE INDEX IF NOT EXISTS idx_receipts_project_id ON receipts(project_id)`,
-    `CREATE INDEX IF NOT EXISTS idx_audit_alerts_user_status ON audit_alerts(user_id, status)`,
-    `CREATE INDEX IF NOT EXISTS idx_audit_trail_user_id ON audit_trail_logs(user_id)`,
-    `CREATE INDEX IF NOT EXISTS idx_otp_lookup ON otp_challenges(channel, contact_normalized)`,
-    `CREATE INDEX IF NOT EXISTS idx_revoked_tokens_exp ON revoked_tokens(expires_at)`,
   ];
 }
+
+const INDEX_STATEMENTS: string[] = [
+  `CREATE INDEX IF NOT EXISTS idx_projects_user_id ON projects(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_receipts_user_id ON receipts(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_receipts_project_id ON receipts(project_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_alerts_user_status ON audit_alerts(user_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_trail_user_id ON audit_trail_logs(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_otp_lookup ON otp_challenges(channel, contact_normalized)`,
+  `CREATE INDEX IF NOT EXISTS idx_revoked_tokens_exp ON revoked_tokens(expires_at)`,
+];
 
 const DEFAULT_TEXT_SCHEMA_TYPES: SchemaTypeMap = {
   orgUserIdType: 'TEXT',
@@ -573,15 +575,30 @@ const DEFAULT_TEXT_SCHEMA_TYPES: SchemaTypeMap = {
 
 async function applySchemaMigrations(): Promise<void> {
   if (pool) {
-    const colMeta = await pool.query<{ table_name: string; column_name: string; data_type: string }>(
-      `SELECT table_name, column_name, data_type
+    const colMeta = await pool.query<{
+      table_name: string;
+      column_name: string;
+      data_type: string;
+      is_nullable: string;
+      column_default: string | null;
+    }>(
+      `SELECT table_name, column_name, data_type, is_nullable, column_default
        FROM information_schema.columns
        WHERE table_schema = 'public'`
     );
 
     const existingCols = new Map<string, string>();
+    const existingColMeta: Array<{
+      table_name: string;
+      column_name: string;
+      data_type: string;
+      is_nullable: string;
+      column_default: string | null;
+    }> = [];
     for (const row of colMeta.rows) {
-      existingCols.set(`${row.table_name}.${row.column_name}`, String(row.data_type).toLowerCase());
+      const dt = String(row.data_type).toLowerCase();
+      existingCols.set(`${row.table_name}.${row.column_name}`, dt);
+      existingColMeta.push({ ...row, data_type: dt });
     }
 
     const resolveIdType = (table: string, fallback: 'TEXT' | 'UUID'): 'TEXT' | 'UUID' => {
@@ -616,7 +633,24 @@ async function applySchemaMigrations(): Promise<void> {
     }
 
     const pgMigrations = [
+      // organizations_users
       `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS uid TEXT`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'Gestor'`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS pix_key TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS org_name TEXT NOT NULL DEFAULT 'Copiloto'`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS xp_total INTEGER NOT NULL DEFAULT 3250`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS level INTEGER NOT NULL DEFAULT 4`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS level_xp INTEGER NOT NULL DEFAULT 820`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS next_level_xp INTEGER NOT NULL DEFAULT 1000`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS streak_days INTEGER NOT NULL DEFAULT 42`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS saved_month DOUBLE PRECISION NOT NULL DEFAULT 1150`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS saved_total DOUBLE PRECISION NOT NULL DEFAULT 3250`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS hours_saved INTEGER NOT NULL DEFAULT 28`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS notes_organized INTEGER NOT NULL DEFAULT 314`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS referral_code TEXT NOT NULL DEFAULT ''`,
       `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS password_hash TEXT`,
       `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS professional_doc TEXT DEFAULT ''`,
       `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS pix_type TEXT NOT NULL DEFAULT 'CPF/CNPJ'`,
@@ -625,17 +659,255 @@ async function applySchemaMigrations(): Promise<void> {
       `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS niche_id TEXT NOT NULL DEFAULT 'obras_imoveis'`,
       `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS document_number TEXT DEFAULT ''`,
       `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS birth_date TEXT DEFAULT ''`,
-      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS forensic_report_json TEXT`,
+      `ALTER TABLE organizations_users ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT ''`,
+
+      // projects
+      `ALTER TABLE projects ADD COLUMN IF NOT EXISTS user_id ${orgUserIdType}`,
+      `ALTER TABLE projects ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE projects ADD COLUMN IF NOT EXISTS client_name TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE projects ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE projects ADD COLUMN IF NOT EXISTS budget_total DOUBLE PRECISION NOT NULL DEFAULT 0`,
+      `ALTER TABLE projects ADD COLUMN IF NOT EXISTS audited_total DOUBLE PRECISION NOT NULL DEFAULT 0`,
+      `ALTER TABLE projects ADD COLUMN IF NOT EXISTS audit_pct INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE projects ADD COLUMN IF NOT EXISTS pending_count INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE projects ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ATIVO'`,
+      `ALTER TABLE projects ADD COLUMN IF NOT EXISTS team_count INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE projects ADD COLUMN IF NOT EXISTS updated_label TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE projects ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT ''`,
+
+      // receipts
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS short_code TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS user_id ${orgUserIdType}`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS project_id ${projectIdType}`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS issuer_name TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS issuer_cnpj TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS cnpj_status TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS cnae_valid INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS receipt_datetime TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS is_scheduled INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS scheduled_date TEXT`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS total_amount DOUBLE PRECISION NOT NULL DEFAULT 0`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS discount_amount DOUBLE PRECISION NOT NULL DEFAULT 0`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'PENDENTE'`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS doc_summary TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS file_hash TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS semantic_hash TEXT NOT NULL DEFAULT ''`,
       `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS image_url TEXT`,
       `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS pix_image_url TEXT`,
-      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS scheduled_date TEXT`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS forensic_report_json TEXT`,
+      `ALTER TABLE receipts ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT ''`,
+
+      // receipt_items
+      `ALTER TABLE receipt_items ADD COLUMN IF NOT EXISTS receipt_id ${receiptIdType}`,
+      `ALTER TABLE receipt_items ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipt_items ADD COLUMN IF NOT EXISTS simple_description TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipt_items ADD COLUMN IF NOT EXISTS quantity DOUBLE PRECISION NOT NULL DEFAULT 1`,
+      `ALTER TABLE receipt_items ADD COLUMN IF NOT EXISTS unit_price DOUBLE PRECISION NOT NULL DEFAULT 0`,
+      `ALTER TABLE receipt_items ADD COLUMN IF NOT EXISTS total_price DOUBLE PRECISION NOT NULL DEFAULT 0`,
+      `ALTER TABLE receipt_items ADD COLUMN IF NOT EXISTS has_overprice INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE receipt_items ADD COLUMN IF NOT EXISTS overprice_pct DOUBLE PRECISION NOT NULL DEFAULT 0`,
+      `ALTER TABLE receipt_items ADD COLUMN IF NOT EXISTS benchmark_price DOUBLE PRECISION NOT NULL DEFAULT 0`,
+
+      // receipt_comments
+      `ALTER TABLE receipt_comments ADD COLUMN IF NOT EXISTS receipt_id ${receiptIdType}`,
+      `ALTER TABLE receipt_comments ADD COLUMN IF NOT EXISTS author_name TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipt_comments ADD COLUMN IF NOT EXISTS author_avatar TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipt_comments ADD COLUMN IF NOT EXISTS comment_text TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipt_comments ADD COLUMN IF NOT EXISTS attachment_name TEXT`,
+      `ALTER TABLE receipt_comments ADD COLUMN IF NOT EXISTS created_label TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipt_comments ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT ''`,
+
+      // receipt_documents
+      `ALTER TABLE receipt_documents ADD COLUMN IF NOT EXISTS receipt_id ${receiptIdType}`,
+      `ALTER TABLE receipt_documents ADD COLUMN IF NOT EXISTS file_name TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipt_documents ADD COLUMN IF NOT EXISTS file_type TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipt_documents ADD COLUMN IF NOT EXISTS file_size_label TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipt_documents ADD COLUMN IF NOT EXISTS storage_key TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE receipt_documents ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT ''`,
+
+      // audit_alerts
+      `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS user_id ${orgUserIdType}`,
+      `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS receipt_id ${receiptIdType}`,
+      `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS project_id ${projectIdType}`,
+      `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS alert_type TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS severity TEXT NOT NULL DEFAULT 'warning'`,
+      `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS subtitle TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS forensic_message TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS amount_at_risk DOUBLE PRECISION NOT NULL DEFAULT 0`,
+      `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS deviation_pct DOUBLE PRECISION NOT NULL DEFAULT 0`,
+      `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ABERTO'`,
       `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS resolution_action TEXT`,
+      `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT ''`,
       `ALTER TABLE audit_alerts ADD COLUMN IF NOT EXISTS resolved_at TEXT`,
+
+      // audit_trail_logs
+      `ALTER TABLE audit_trail_logs ADD COLUMN IF NOT EXISTS user_id ${orgUserIdType}`,
+      `ALTER TABLE audit_trail_logs ADD COLUMN IF NOT EXISTS receipt_id ${receiptIdType}`,
+      `ALTER TABLE audit_trail_logs ADD COLUMN IF NOT EXISTS project_id ${projectIdType}`,
+      `ALTER TABLE audit_trail_logs ADD COLUMN IF NOT EXISTS time_label TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE audit_trail_logs ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE audit_trail_logs ADD COLUMN IF NOT EXISTS detail TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE audit_trail_logs ADD COLUMN IF NOT EXISTS status_type TEXT NOT NULL DEFAULT 'info'`,
+      `ALTER TABLE audit_trail_logs ADD COLUMN IF NOT EXISTS actor TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE audit_trail_logs ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT ''`,
+
+      // assistant_messages
+      `ALTER TABLE assistant_messages ADD COLUMN IF NOT EXISTS user_id ${orgUserIdType}`,
+      `ALTER TABLE assistant_messages ADD COLUMN IF NOT EXISTS project_id ${projectIdType}`,
+      `ALTER TABLE assistant_messages ADD COLUMN IF NOT EXISTS template_key TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE assistant_messages ADD COLUMN IF NOT EXISTS tone TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE assistant_messages ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE assistant_messages ADD COLUMN IF NOT EXISTS recipient_name TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE assistant_messages ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE assistant_messages ADD COLUMN IF NOT EXISTS body_text TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE assistant_messages ADD COLUMN IF NOT EXISTS attached_receipt_ids TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE assistant_messages ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT ''`,
       `ALTER TABLE assistant_messages ADD COLUMN IF NOT EXISTS scheduled_for TEXT`,
-      `CREATE UNIQUE INDEX IF NOT EXISTS idx_org_users_uid ON organizations_users(uid) WHERE uid IS NOT NULL`,
+      `ALTER TABLE assistant_messages ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT ''`,
+
+      // org_rules_and_badges
+      `ALTER TABLE org_rules_and_badges ADD COLUMN IF NOT EXISTS user_id ${orgUserIdType}`,
+      `ALTER TABLE org_rules_and_badges ADD COLUMN IF NOT EXISTS block_scheduled_pix INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE org_rules_and_badges ADD COLUMN IF NOT EXISTS check_cnpj_cnae INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE org_rules_and_badges ADD COLUMN IF NOT EXISTS alert_overprice_above_10 INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE org_rules_and_badges ADD COLUMN IF NOT EXISTS overprice_threshold_pct DOUBLE PRECISION NOT NULL DEFAULT 10`,
+      `ALTER TABLE org_rules_and_badges ADD COLUMN IF NOT EXISTS detect_personal_items INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE org_rules_and_badges ADD COLUMN IF NOT EXISTS detect_duplicate_notes INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE org_rules_and_badges ADD COLUMN IF NOT EXISTS badges_json TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE org_rules_and_badges ADD COLUMN IF NOT EXISTS challenges_json TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE org_rules_and_badges ADD COLUMN IF NOT EXISTS rewards_json TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE org_rules_and_badges ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT ''`,
+
+      // referrals
+      `ALTER TABLE referrals ADD COLUMN IF NOT EXISTS user_id ${orgUserIdType}`,
+      `ALTER TABLE referrals ADD COLUMN IF NOT EXISTS colleague_name TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE referrals ADD COLUMN IF NOT EXISTS colleague_contact TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE referrals ADD COLUMN IF NOT EXISTS referral_code TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE referrals ADD COLUMN IF NOT EXISTS xp_awarded INTEGER NOT NULL DEFAULT 200`,
+      `ALTER TABLE referrals ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT ''`,
+
+      // regional_price_benchmarks
+      `ALTER TABLE regional_price_benchmarks ADD COLUMN IF NOT EXISTS keyword TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE regional_price_benchmarks ADD COLUMN IF NOT EXISTS reference_price DOUBLE PRECISION NOT NULL DEFAULT 0`,
+      `ALTER TABLE regional_price_benchmarks ADD COLUMN IF NOT EXISTS unit_label TEXT NOT NULL DEFAULT ''`,
+
+      // otp_challenges
+      `ALTER TABLE otp_challenges ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE otp_challenges ADD COLUMN IF NOT EXISTS contact_normalized TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE otp_challenges ADD COLUMN IF NOT EXISTS contact_display TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE otp_challenges ADD COLUMN IF NOT EXISTS code_hash TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE otp_challenges ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE otp_challenges ADD COLUMN IF NOT EXISTS expires_at TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE otp_challenges ADD COLUMN IF NOT EXISTS consumed_at TEXT`,
+      `ALTER TABLE otp_challenges ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT ''`,
+
+      // revoked_tokens
+      `ALTER TABLE revoked_tokens ADD COLUMN IF NOT EXISTS expires_at BIGINT NOT NULL DEFAULT 0`,
     ];
+
     for (const migration of pgMigrations) {
       await pool.query(migration);
+    }
+
+    // Relax any legacy NOT NULL columns (without defaults) left over from an older schema
+    const expectedColsByTable: Record<string, Set<string>> = {
+      organizations_users: new Set(['id', 'uid', 'name', 'email', 'role', 'phone', 'pix_key', 'org_name', 'xp_total', 'level', 'level_xp', 'next_level_xp', 'streak_days', 'saved_month', 'saved_total', 'hours_saved', 'notes_organized', 'referral_code', 'password_hash', 'professional_doc', 'pix_type', 'report_signature', 'avatar_url', 'niche_id', 'document_number', 'birth_date', 'created_at']),
+      projects: new Set(['id', 'user_id', 'name', 'client_name', 'category', 'budget_total', 'audited_total', 'audit_pct', 'pending_count', 'status', 'team_count', 'updated_label', 'created_at']),
+      receipts: new Set(['id', 'short_code', 'user_id', 'project_id', 'issuer_name', 'issuer_cnpj', 'cnpj_status', 'cnae_valid', 'receipt_datetime', 'payment_method', 'is_scheduled', 'scheduled_date', 'category', 'total_amount', 'discount_amount', 'status', 'doc_summary', 'file_hash', 'semantic_hash', 'image_url', 'pix_image_url', 'forensic_report_json', 'created_at']),
+      receipt_items: new Set(['id', 'receipt_id', 'description', 'simple_description', 'quantity', 'unit_price', 'total_price', 'has_overprice', 'overprice_pct', 'benchmark_price']),
+      receipt_comments: new Set(['id', 'receipt_id', 'author_name', 'author_avatar', 'comment_text', 'attachment_name', 'created_label', 'created_at']),
+      receipt_documents: new Set(['id', 'receipt_id', 'file_name', 'file_type', 'file_size_label', 'storage_key', 'created_at']),
+      audit_alerts: new Set(['id', 'user_id', 'receipt_id', 'project_id', 'alert_type', 'severity', 'title', 'subtitle', 'forensic_message', 'amount_at_risk', 'deviation_pct', 'status', 'resolution_action', 'created_at', 'resolved_at']),
+      audit_trail_logs: new Set(['id', 'user_id', 'receipt_id', 'project_id', 'time_label', 'title', 'detail', 'status_type', 'actor', 'created_at']),
+      assistant_messages: new Set(['id', 'user_id', 'project_id', 'template_key', 'tone', 'channel', 'recipient_name', 'title', 'body_text', 'attached_receipt_ids', 'status', 'scheduled_for', 'created_at']),
+      org_rules_and_badges: new Set(['id', 'user_id', 'block_scheduled_pix', 'check_cnpj_cnae', 'alert_overprice_above_10', 'overprice_threshold_pct', 'detect_personal_items', 'detect_duplicate_notes', 'badges_json', 'challenges_json', 'rewards_json', 'updated_at']),
+      referrals: new Set(['id', 'user_id', 'colleague_name', 'colleague_contact', 'referral_code', 'xp_awarded', 'created_at']),
+      regional_price_benchmarks: new Set(['id', 'keyword', 'reference_price', 'unit_label']),
+      otp_challenges: new Set(['id', 'channel', 'contact_normalized', 'contact_display', 'code_hash', 'attempts', 'expires_at', 'consumed_at', 'created_at']),
+      revoked_tokens: new Set(['jti', 'expires_at']),
+    };
+
+    const boolFlagDefaults: Record<string, number> = {
+      'receipts.cnae_valid': 1,
+      'receipts.is_scheduled': 0,
+      'receipt_items.has_overprice': 0,
+      'org_rules_and_badges.block_scheduled_pix': 1,
+      'org_rules_and_badges.check_cnpj_cnae': 1,
+      'org_rules_and_badges.alert_overprice_above_10': 1,
+      'org_rules_and_badges.detect_personal_items': 1,
+      'org_rules_and_badges.detect_duplicate_notes': 1,
+    };
+
+    for (const col of existingColMeta) {
+      const expectedSet = expectedColsByTable[col.table_name];
+      if (!expectedSet) continue;
+
+      if (!expectedSet.has(col.column_name) && col.is_nullable === 'NO' && col.column_default === null) {
+        await pool.query(
+          `ALTER TABLE "${col.table_name}" ALTER COLUMN "${col.column_name}" DROP NOT NULL`
+        );
+      }
+
+      const flagKey = `${col.table_name}.${col.column_name}`;
+      if (col.data_type === 'boolean' && flagKey in boolFlagDefaults) {
+        const defVal = boolFlagDefaults[flagKey];
+        await pool.query(
+          `ALTER TABLE "${col.table_name}" ALTER COLUMN "${col.column_name}" DROP DEFAULT, ALTER COLUMN "${col.column_name}" TYPE INTEGER USING (CASE WHEN "${col.column_name}" THEN 1 ELSE 0 END), ALTER COLUMN "${col.column_name}" SET DEFAULT ${defVal}`
+        );
+      }
+    }
+
+    const expectedFkTargets: Record<string, Set<string>> = {
+      projects: new Set(['organizations_users.id']),
+      receipts: new Set(['organizations_users.id', 'projects.id']),
+      receipt_items: new Set(['receipts.id']),
+      receipt_comments: new Set(['receipts.id']),
+      receipt_documents: new Set(['receipts.id']),
+      audit_alerts: new Set(['organizations_users.id', 'receipts.id', 'projects.id']),
+      audit_trail_logs: new Set(['organizations_users.id', 'receipts.id', 'projects.id']),
+      assistant_messages: new Set(['organizations_users.id', 'projects.id']),
+      org_rules_and_badges: new Set(['organizations_users.id']),
+      referrals: new Set(['organizations_users.id']),
+    };
+
+    const fkRows = await pool.query<{
+      conname: string;
+      table_name: string;
+      ref_table: string;
+      ref_col: string;
+    }>(
+      `SELECT con.conname,
+              rel.relname AS table_name,
+              ref.relname AS ref_table,
+              att.attname AS ref_col
+       FROM pg_constraint con
+       JOIN pg_class rel ON rel.oid = con.conrelid
+       JOIN pg_class ref ON ref.oid = con.confrelid
+       JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+       JOIN pg_attribute att ON att.attrelid = ref.oid AND att.attnum = con.confkey[1]
+       WHERE nsp.nspname = 'public' AND con.contype = 'f'`
+    );
+
+    for (const fk of fkRows.rows) {
+      const allowed = expectedFkTargets[fk.table_name];
+      if (!allowed) continue;
+      if (!allowed.has(`${fk.ref_table}.${fk.ref_col}`)) {
+        await pool.query(
+          `ALTER TABLE "${fk.table_name}" DROP CONSTRAINT IF EXISTS "${fk.conname}"`
+        );
+      }
+    }
+
+    await pool.query(`UPDATE organizations_users SET uid = NULL WHERE uid = ''`);
+    await pool.query(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_org_users_uid ON organizations_users(uid) WHERE uid IS NOT NULL`
+    );
+
+    for (const idxStmt of INDEX_STATEMENTS) {
+      await pool.query(idxStmt);
     }
     return;
   }
@@ -643,6 +915,9 @@ async function applySchemaMigrations(): Promise<void> {
   const sqlite = getSqliteFallback();
   for (const stmt of buildSchemaStatements(DEFAULT_TEXT_SCHEMA_TYPES)) {
     sqlite.exec(stmt);
+  }
+  for (const idxStmt of INDEX_STATEMENTS) {
+    sqlite.exec(idxStmt);
   }
 
   const userCols = sqlite.prepare("PRAGMA table_info('organizations_users')").all() as Array<{ name: string }>;

@@ -8,7 +8,6 @@ const PORT =
   process.env.NODE_ENV !== 'production' ? 3000 : Number(process.env.PORT) || 3000;
 
 async function startServer(): Promise<void> {
-  await ensureBackendInitialized();
   const app = createBaseApp();
   const httpServer = http.createServer(app);
 
@@ -48,6 +47,9 @@ async function startServer(): Promise<void> {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Copiloto de Obra & Imóvel server running at http://0.0.0.0:${PORT}`);
+    void ensureBackendInitialized().catch((err) => {
+      console.error('[Startup Init] Falha ao inicializar banco de dados:', err);
+    });
   });
 }
 
