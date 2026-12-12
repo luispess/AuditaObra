@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Copiloto de Obra &amp; Imóvel</string>
+    <string name="title_activity_main">Copiloto de Obra &amp; Imóvel</string>
+    <string name="package_name">br.com.auditaobra.app</string>
+    <string name="custom_url_scheme">br.com.auditaobra.app</string>
+
+    <!-- Navigation Tabs -->
+    <string name="nav_dashboard">Início</string>
+    <string name="nav_receipt">Recibos</string>
+    <string name="nav_audit">Auditar</string>
+    <string name="nav_assistant">Copiloto IA</string>
+    <string name="nav_achievements">Conquistas</string>
+    <string name="nav_profile">Perfil</string>
+
+    <!-- General Actions -->
+    <string name="action_save">Salvar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_confirm">Confirmar</string>
+    <string name="action_filter">Filtrar</string>
+    <string name="action_new_project">+ Nova Obra</string>
+    <string name="action_upload_receipt">Analisar Recibo / PIX</string>
+</resources>
