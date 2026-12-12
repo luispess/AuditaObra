@@ -1,1 +1,0 @@
-# Proguard rules for AuditaObra

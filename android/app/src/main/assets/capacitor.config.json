@@ -1,0 +1,14 @@
+{
+	"appId": "br.com.auditaobra.app",
+	"appName": "AuditaObra",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https",
+		"cleartext": true
+	},
+	"android": {
+		"allowMixedContent": true,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": false
+	}
+}

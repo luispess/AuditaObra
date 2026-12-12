@@ -1,0 +1,1818 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AuditaObra • Seu Copiloto de Obra &amp; Imóvel</title>
+
+  <!-- Google Fonts: Plus Jakarta Sans, Poppins & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Font Awesome 6.4.0 -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'sans-serif'],
+            display: ['"Poppins"', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+          colors: {
+            emeraldBrand: '#00B894',
+            emeraldDeep: '#059669',
+            slateDark: '#0F172A',
+            tealDeep: '#134E4A',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    :root {
+      --bg-canvas: #E2E8F0;
+      --app-bg: #F1F5F9;
+      --card-bg: #FFFFFF;
+      --border-subtle: rgba(15, 23, 42, 0.08);
+      --emerald-main: #00B894;
+      --emerald-dark: #059669;
+      --slate-900: #0F172A;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top left, #CBD5E1 0%, #E2E8F0 45%, #CBD5E1 100%);
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      color: #0F172A;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overflow-x: hidden;
+    }
+
+    /* Desktop Preview Top Bar */
+    .desktop-bar {
+      width: 100%;
+      background: rgba(15, 23, 42, 0.94);
+      backdrop-filter: blur(12px);
+      color: #F8FAFC;
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      z-index: 60;
+    }
+
+    @media (max-width: 640px) {
+      .desktop-bar {
+        display: none !important;
+      }
+      body {
+        background: #F1F5F9;
+      }
+    }
+
+    /* App Shell Container */
+    .app-viewport {
+      width: 100%;
+      flex: 1;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 18px 12px;
+      transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .app-viewport.fullscreen-mode {
+      padding: 0;
+    }
+
+    .app-shell {
+      width: 100%;
+      max-width: 420px;
+      height: 850px;
+      max-height: calc(100vh - 82px);
+      background: var(--app-bg);
+      border-radius: 36px;
+      box-shadow:
+        0 25px 60px -15px rgba(15, 23, 42, 0.28),
+        0 0 0 8px #0F172A,
+        0 0 0 10px rgba(255, 255, 255, 0.35);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+      transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .app-viewport.fullscreen-mode .app-shell {
+      max-width: 960px;
+      height: calc(100vh - 54px);
+      max-height: none;
+      border-radius: 0;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
+    }
+
+    @media (max-width: 640px) {
+      .app-viewport {
+        padding: 0;
+      }
+      .app-shell {
+        max-width: 100%;
+        height: 100dvh;
+        max-height: 100dvh;
+        border-radius: 0;
+        box-shadow: none;
+      }
+    }
+
+    /* Scrollable Main Area */
+    .screen-scroll {
+      flex: 1;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 16px 16px 104px;
+      scroll-behavior: smooth;
+    }
+
+    .screen-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .screen-scroll::-webkit-scrollbar-thumb {
+      background: rgba(15, 23, 42, 0.15);
+      border-radius: 99px;
+    }
+
+    /* Fintech Cards */
+    .fintech-card {
+      background: #FFFFFF;
+      border: 1px solid rgba(15, 23, 42, 0.07);
+      border-radius: 20px;
+      box-shadow: 0 4px 18px -2px rgba(15, 23, 42, 0.04);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .fintech-card:active {
+      transform: scale(0.992);
+    }
+
+    /* Hero Gradient */
+    .hero-gradient {
+      background: linear-gradient(135deg, #0F172A 0%, #112A38 52%, #134E4A 100%);
+      position: relative;
+      overflow: hidden;
+    }
+    .hero-gradient::after {
+      content: '';
+      position: absolute;
+      top: -45%;
+      right: -25%;
+      width: 240px;
+      height: 240px;
+      background: radial-gradient(circle, rgba(0, 184, 148, 0.28) 0%, transparent 70%);
+      pointer-events: none;
+    }
+
+    /* Screen Transitions */
+    .tab-screen {
+      display: none;
+      animation: screenFade 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .tab-screen.active {
+      display: block;
+    }
+
+    @keyframes screenFade {
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    /* Bottom Navigation Bar */
+    .bottom-nav {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 76px;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(14px);
+      border-top: 1px solid rgba(15, 23, 42, 0.08);
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      align-items: center;
+      padding: 0 6px env(safe-area-inset-bottom, 4px);
+      z-index: 40;
+    }
+
+    .nav-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      color: #64748B;
+      font-size: 10px;
+      font-weight: 600;
+      background: none;
+      border: none;
+      cursor: pointer;
+      padding: 6px 2px;
+      transition: color 0.2s ease, transform 0.15s ease;
+    }
+    .nav-btn i {
+      font-size: 17px;
+      transition: transform 0.2s ease;
+    }
+    .nav-btn.active {
+      color: #059669;
+    }
+    .nav-btn.active i {
+      transform: translateY(-1px);
+    }
+
+    /* Center Floating Auditar Button */
+    .nav-center-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      top: -14px;
+      cursor: pointer;
+      background: none;
+      border: none;
+    }
+    .nav-center-fab {
+      width: 54px;
+      height: 54px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, #00B894 0%, #059669 100%);
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      box-shadow: 0 10px 22px -4px rgba(5, 150, 105, 0.52), 0 0 0 4px #F1F5F9;
+      transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
+    }
+    .nav-center-wrap:hover .nav-center-fab {
+      transform: translateY(-2px) scale(1.04);
+    }
+    .nav-center-wrap.active .nav-center-fab {
+      box-shadow: 0 12px 26px -3px rgba(5, 150, 105, 0.68), 0 0 0 4px #D1FAE5;
+    }
+    .nav-center-label {
+      margin-top: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      color: #059669;
+    }
+
+    /* Scanner Laser Animation */
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.8; }
+      70% { transform: scale(1.12); opacity: 0; }
+      100% { transform: scale(1.12); opacity: 0; }
+    }
+    .scan-pulse {
+      animation: pulseRing 1.8s infinite;
+    }
+
+    /* Modal / Bottom Sheet */
+    .sheet-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      backdrop-filter: blur(4px);
+      z-index: 50;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+    }
+    .sheet-backdrop.open {
+      display: flex;
+      animation: fadeIn 0.2s ease;
+    }
+    .sheet-panel {
+      width: 100%;
+      max-height: 86%;
+      background: #FFFFFF;
+      border-radius: 28px 28px 0 0;
+      padding: 18px 20px 26px;
+      overflow-y: auto;
+      box-shadow: 0 -15px 40px rgba(15, 23, 42, 0.22);
+      animation: slideUp 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    @keyframes slideUp {
+      from { transform: translateY(100%); }
+      to { transform: translateY(0); }
+    }
+
+    /* Toast Notification */
+    .toast-box {
+      position: absolute;
+      top: 76px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-16px);
+      background: #0F172A;
+      color: #F8FAFC;
+      padding: 10px 16px;
+      border-radius: 14px;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.3);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 70;
+      width: max-content;
+      max-width: 90%;
+    }
+    .toast-box.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Custom Scrollbar for horizontal pills */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- BARRA SUPERIOR DESKTOP (Opcional no Desktop, oculta no Mobile) -->
+  <div class="desktop-bar">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-emeraldBrand to-emeraldDeep flex items-center justify-center text-white shadow">
+        <i class="fas fa-shield-halved text-sm"></i>
+      </div>
+      <div>
+        <div class="text-xs font-bold tracking-wide text-white flex items-center gap-2">
+          AUDITAOBRA • PROTÓTIPO INTERATIVO
+          <span class="px-2 py-0.5 text-[10px] rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono">v2.4 PropTech</span>
+        </div>
+        <div class="text-[11px] text-slate-400">Auditoria Forense de Obras, PIX &amp; Prestação de Contas em Tempo Real</div>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 bg-slate-800/90 p-1 rounded-xl border border-slate-700">
+      <button id="btnModeMobile" onclick="setViewportMode('mobile')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emeraldDeep text-white flex items-center gap-1.5 transition">
+        <i class="fas fa-mobile-screen-button"></i> Visualização Celular (Android)
+      </button>
+      <button id="btnModeFull" onclick="setViewportMode('fullscreen')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5 transition">
+        <i class="fas fa-expand"></i> Tela Cheia
+      </button>
+    </div>
+  </div>
+
+  <!-- VIEWPORT PRINCIPAL -->
+  <div id="appViewport" class="app-viewport">
+    <div class="app-shell">
+
+      <!-- TOAST NOTIFICAÇÃO -->
+      <div id="toast" class="toast-box">
+        <i class="fas fa-circle-check text-emerald-400"></i>
+        <span id="toastMsg">Ação concluída!</span>
+      </div>
+
+      <!-- CABEÇALHO FIXO (APP HEADER) -->
+      <header class="bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 pt-3 pb-2.5 z-30 shrink-0">
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <!-- Brand -->
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-slateDark via-tealDeep to-emeraldDeep flex items-center justify-center text-white shadow-sm relative">
+              <i class="fas fa-shield-halved text-base"></i>
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-white absolute -bottom-0.5 -right-0.5"></span>
+            </div>
+            <div>
+              <h1 class="font-display font-bold text-[15px] leading-tight text-slate-900 tracking-tight">
+                Audita<span class="text-emeraldDeep">Obra</span>
+              </h1>
+              <p class="text-[10px] font-medium text-slate-500 leading-tight">Seu Copiloto de Obra &amp; Imóvel</p>
+            </div>
+          </div>
+
+          <!-- Security Badge -->
+          <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+            <span class="font-mono text-[9.5px] font-semibold text-emerald-800 tracking-tight">RLS Ativo • Custo Zero</span>
+          </div>
+        </div>
+
+        <!-- Seletor Interativo de Obra Ativa -->
+        <div class="relative">
+          <div class="flex items-center gap-2 bg-slate-100/90 hover:bg-slate-200/70 transition rounded-xl px-3 py-1.5 border border-slate-200/80">
+            <i class="fas fa-helmet-safety text-emeraldDeep text-xs"></i>
+            <label for="projectSelector" class="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">Obra:</label>
+            <select id="projectSelector" onchange="handleProjectChange(this.value)" class="w-full bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer truncate">
+              <option value="villa">Residencial Villa Verde • Et. Acabamento</option>
+              <option value="jardins">Reforma Apt. 402 Jardins • Et. Elétrica</option>
+              <option value="studio">Studio Comercial Prime • Et. Alvenaria</option>
+            </select>
+          </div>
+        </div>
+      </header>
+
+      <!-- CONTEÚDO DAS TELAS -->
+      <main id="mainScroll" class="screen-scroll">
+
+        <!-- ========================================================= -->
+        <!-- TELA 1: INÍCIO (DASHBOARD EXECUTIVO)                      -->
+        <!-- ========================================================= -->
+        <section id="screen-inicio" class="tab-screen active space-y-4">
+
+          <!-- Hero Card -->
+          <div class="hero-gradient rounded-2xl p-4 text-white shadow-lg">
+            <div class="flex items-start justify-between gap-2 mb-3">
+              <div>
+                <span class="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300 bg-white/10 px-2.5 py-0.5 rounded-full">
+                  <i class="fas fa-radar"></i> Monitoramento Forense Ativo
+                </span>
+                <h2 id="heroProjectName" class="font-display font-bold text-base mt-1.5 leading-snug">Residencial Villa Verde</h2>
+                <p id="heroProjectClient" class="text-[11px] text-slate-300">Proprietário: Dr. Henrique Vasconcelos</p>
+              </div>
+              <div class="text-right bg-white/10 backdrop-blur-sm border border-white/15 rounded-xl px-2.5 py-1.5 shrink-0">
+                <div class="text-[9px] uppercase tracking-wider text-sky-300 font-semibold">Score Forense</div>
+                <div id="heroScore" class="font-mono font-bold text-base text-white">94<span class="text-xs text-sky-300">/100</span></div>
+              </div>
+            </div>
+
+            <!-- Orçamento vs Executado -->
+            <div class="bg-slate-950/40 rounded-xl p-3 border border-white/10 mb-3">
+              <div class="flex justify-between items-baseline mb-1.5">
+                <span class="text-[11px] text-slate-300">Executado Auditado</span>
+                <span id="heroPercentLabel" class="font-mono text-xs font-bold text-emerald-400">68.4% do teto</span>
+              </div>
+              <div class="flex items-baseline justify-between gap-2 mb-2">
+                <div id="heroSpent" class="font-mono text-lg font-bold text-white">R$ 218.880,00</div>
+                <div id="heroBudget" class="font-mono text-[11px] text-slate-400">de R$ 320.000,00</div>
+              </div>
+              <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div id="heroProgressBar" class="h-full bg-gradient-to-r from-emeraldBrand to-teal-300 rounded-full transition-all duration-500" style="width: 68.4%"></div>
+              </div>
+            </div>
+
+            <!-- Economia Protegida Banner -->
+            <div class="flex items-center justify-between bg-emerald-500/20 border border-emerald-400/30 rounded-xl px-3 py-2">
+              <div class="flex items-center gap-2">
+                <div class="w-7 h-7 rounded-lg bg-emerald-500/30 flex items-center justify-center text-emerald-300">
+                  <i class="fas fa-piggy-bank text-xs"></i>
+                </div>
+                <div>
+                  <div class="text-[10px] text-emerald-200 font-medium">Economia Protegida pela IA</div>
+                  <div class="text-[9.5px] text-emerald-300/80">Glosas, duplicidades e sobrepreços evitados</div>
+                </div>
+              </div>
+              <div id="heroSavings" class="font-mono font-bold text-sm text-emerald-300">+ R$ 14.380,00</div>
+            </div>
+          </div>
+
+          <!-- Grid de 3 KPIs Rápidos -->
+          <div class="grid grid-cols-3 gap-2.5">
+            <div class="fintech-card p-3 text-center">
+              <div class="w-7 h-7 mx-auto mb-1.5 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center text-xs">
+                <i class="fas fa-file-shield"></i>
+              </div>
+              <div id="kpiAuditedCount" class="font-mono font-bold text-sm text-slate-900">142</div>
+              <div class="text-[10px] font-medium text-slate-500 leading-tight mt-0.5">Comprovantes Auditados</div>
+            </div>
+
+            <div class="fintech-card p-3 text-center">
+              <div class="w-7 h-7 mx-auto mb-1.5 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center text-xs">
+                <i class="fas fa-ban"></i>
+              </div>
+              <div id="kpiBlockedCount" class="font-mono font-bold text-sm text-rose-600">07</div>
+              <div class="text-[10px] font-medium text-slate-500 leading-tight mt-0.5">Alertas Bloqueados</div>
+            </div>
+
+            <div class="fintech-card p-3 text-center">
+              <div class="w-7 h-7 mx-auto mb-1.5 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center text-xs">
+                <i class="fas fa-wallet"></i>
+              </div>
+              <div id="kpiBalance" class="font-mono font-bold text-[12px] text-emerald-700">R$ 101,1k</div>
+              <div class="text-[10px] font-medium text-slate-500 leading-tight mt-0.5">Saldo Disponível</div>
+            </div>
+          </div>
+
+          <!-- Gráfico Interativo: Gasto Previsto vs Realizado por Etapa -->
+          <div class="fintech-card p-4">
+            <div class="flex items-center justify-between mb-3">
+              <div>
+                <h3 class="font-display font-bold text-xs text-slate-900">Previsto vs. Realizado por Etapa</h3>
+                <p class="text-[10px] text-slate-500">Toque em uma barra para inspecionar o desvio</p>
+              </div>
+              <div class="flex items-center gap-2.5 text-[10px] font-semibold">
+                <span class="flex items-center gap-1 text-slate-500"><span class="w-2 h-2 rounded-sm bg-slate-300 inline-block"></span> Previsto</span>
+                <span class="flex items-center gap-1 text-emerald-700"><span class="w-2 h-2 rounded-sm bg-emeraldBrand inline-block"></span> Realizado</span>
+              </div>
+            </div>
+
+            <div id="stageChartContainer" class="space-y-3"></div>
+
+            <div id="stageInspectBanner" class="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600">
+              <span><i class="fas fa-circle-info text-sky-500 mr-1"></i> Etapa dentro da curva físico-financeira.</span>
+              <span class="font-mono font-semibold text-emerald-700">-2.1% vs SINAPI</span>
+            </div>
+          </div>
+
+          <!-- Atalhos Rápidos -->
+          <div>
+            <h3 class="font-display font-bold text-xs text-slate-800 mb-2 px-0.5">Ações Rápidas do Copiloto</h3>
+            <div class="grid grid-cols-3 gap-2">
+              <button onclick="switchTab('auditar')" class="fintech-card p-2.5 flex flex-col items-center text-center gap-1.5 hover:border-emerald-300 cursor-pointer">
+                <div class="w-8 h-8 rounded-xl bg-emerald-50 text-emeraldDeep flex items-center justify-center text-sm">
+                  <i class="fas fa-qrcode"></i>
+                </div>
+                <span class="text-[10.5px] font-bold text-slate-800 leading-tight">Auditar Novo PIX</span>
+              </button>
+
+              <button onclick="openAccountabilityReport()" class="fintech-card p-2.5 flex flex-col items-center text-center gap-1.5 hover:border-sky-300 cursor-pointer">
+                <div class="w-8 h-8 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center text-sm">
+                  <i class="fas fa-file-invoice-dollar"></i>
+                </div>
+                <span class="text-[10.5px] font-bold text-slate-800 leading-tight">Gerar Prestação</span>
+              </button>
+
+              <button onclick="copyCollectionQuick()" class="fintech-card p-2.5 flex flex-col items-center text-center gap-1.5 hover:border-amber-300 cursor-pointer">
+                <div class="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-sm">
+                  <i class="fab fa-whatsapp"></i>
+                </div>
+                <span class="text-[10.5px] font-bold text-slate-800 leading-tight">Copiar Cobrança</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Últimos Eventos de Auditoria -->
+          <div class="fintech-card p-4">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="font-display font-bold text-xs text-slate-900">Últimos Eventos Forenses</h3>
+              <button onclick="switchTab('auditar')" class="text-[11px] font-bold text-emeraldDeep hover:underline">Ver todos</button>
+            </div>
+            <div id="recentEventsList" class="space-y-2.5"></div>
+          </div>
+        </section>
+
+        <!-- ========================================================= -->
+        <!-- TELA 2: AUDITAR (MOTOR FORENSE EM TEMPO REAL)             -->
+        <!-- ========================================================= -->
+        <section id="screen-auditar" class="tab-screen space-y-4">
+
+          <!-- 3 KPIs Superiores -->
+          <div class="grid grid-cols-3 gap-2">
+            <div class="fintech-card p-2.5 border-l-4 border-l-rose-500">
+              <div class="text-[9.5px] font-bold uppercase text-rose-600">Risco Detectado</div>
+              <div id="auditKpiRisk" class="font-mono font-bold text-xs text-slate-900 mt-0.5">R$ 6.840</div>
+              <div class="text-[9px] text-slate-400">3 bloqueios ativos</div>
+            </div>
+            <div class="fintech-card p-2.5 border-l-4 border-l-emerald-500">
+              <div class="text-[9.5px] font-bold uppercase text-emerald-600">Economia Gerada</div>
+              <div id="auditKpiSavings" class="font-mono font-bold text-xs text-slate-900 mt-0.5">R$ 14.380</div>
+              <div class="text-[9px] text-slate-400">Acumulado obra</div>
+            </div>
+            <div class="fintech-card p-2.5 border-l-4 border-l-sky-500">
+              <div class="text-[9.5px] font-bold uppercase text-sky-600">Score Forense</div>
+              <div id="auditKpiScore" class="font-mono font-bold text-xs text-slate-900 mt-0.5">94 / 100</div>
+              <div class="text-[9px] text-slate-400">Blindagem alta</div>
+            </div>
+          </div>
+
+          <!-- Scanner Forense Instantâneo -->
+          <div class="fintech-card p-4 bg-gradient-to-b from-white to-slate-50/90 border-emerald-200/80">
+            <div class="flex items-center justify-between mb-2">
+              <div class="flex items-center gap-2">
+                <span class="w-7 h-7 rounded-lg bg-slate-900 text-emerald-400 flex items-center justify-center text-xs">
+                  <i class="fas fa-microscope"></i>
+                </span>
+                <div>
+                  <h2 class="font-display font-bold text-xs text-slate-900">Scanner Forense Instantâneo</h2>
+                  <p class="text-[10px] text-slate-500">Validação cruzada Receita, BACEN, Hash &amp; SINAPI</p>
+                </div>
+              </div>
+              <span class="font-mono text-[9px] px-2 py-0.5 rounded bg-slate-900 text-emerald-300">IA ENGINE</span>
+            </div>
+
+            <!-- Seletor de Cenário de Teste -->
+            <div class="mt-3 mb-3">
+              <label for="scanScenario" class="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                Cenário de Simulação:
+              </label>
+              <select id="scanScenario" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-emeraldBrand">
+                <option value="pix_agendado">⚠️ PIX Agendado Fraudulento (R$ 3.450,00)</option>
+                <option value="nota_duplicada">🔁 Nota Fiscal Duplicada via Hash SHA-256 (R$ 1.890,00)</option>
+                <option value="sobrepreco">📈 Sobrepreço +28% vs Tabela SINAPI (R$ 4.120,00)</option>
+                <option value="integro">✅ Comprovante 100% Íntegro &amp; Liquidado (R$ 2.640,00)</option>
+              </select>
+            </div>
+
+            <!-- Botão Principal de Simulação -->
+            <button id="btnRunScan" onclick="runForensicSimulation()" class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-slateDark via-tealDeep to-emeraldDeep text-white font-bold text-xs shadow-md hover:opacity-95 active:scale-[0.99] transition flex items-center justify-center gap-2 cursor-pointer">
+              <i class="fas fa-shield-virus text-emerald-300"></i>
+              <span>Simular Auditoria de Comprovante</span>
+            </button>
+
+            <!-- Etapas de Varredura em 4 Passos -->
+            <div id="scanStepsBox" class="hidden mt-3.5 pt-3 border-t border-slate-200/80 space-y-2">
+              <div id="step-1" class="flex items-center justify-between text-[11px] p-2 rounded-lg bg-slate-100 text-slate-500">
+                <span class="flex items-center gap-2"><i class="fas fa-building-columns w-4 text-center"></i> 1. Receita Federal (CNPJ &amp; CNAE)</span>
+                <span class="font-mono text-[10px] step-status">Aguardando...</span>
+              </div>
+              <div id="step-2" class="flex items-center justify-between text-[11px] p-2 rounded-lg bg-slate-100 text-slate-500">
+                <span class="flex items-center gap-2"><i class="fas fa-clock w-4 text-center"></i> 2. Bloqueio de PIX Agendado</span>
+                <span class="font-mono text-[10px] step-status">Aguardando...</span>
+              </div>
+              <div id="step-3" class="flex items-center justify-between text-[11px] p-2 rounded-lg bg-slate-100 text-slate-500">
+                <span class="flex items-center gap-2"><i class="fas fa-fingerprint w-4 text-center"></i> 3. Assinatura SHA-256 Anti-Duplicidade</span>
+                <span class="font-mono text-[10px] step-status">Aguardando...</span>
+              </div>
+              <div id="step-4" class="flex items-center justify-between text-[11px] p-2 rounded-lg bg-slate-100 text-slate-500">
+                <span class="flex items-center gap-2"><i class="fas fa-chart-line w-4 text-center"></i> 4. Benchmark SINAPI / Mercado</span>
+                <span class="font-mono text-[10px] step-status">Aguardando...</span>
+              </div>
+            </div>
+
+            <!-- Veredito Detalhado -->
+            <div id="scanVerdictBox" class="hidden mt-3 rounded-xl p-3 border text-xs"></div>
+          </div>
+
+          <!-- Filtros em Pílulas Funcionais -->
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <button onclick="filterAudits('todos', this)" class="audit-pill active px-3 py-1.5 rounded-full text-[11px] font-bold bg-slate-900 text-white shrink-0 transition">Todos</button>
+            <button onclick="filterAudits('critico', this)" class="audit-pill px-3 py-1.5 rounded-full text-[11px] font-semibold bg-white text-slate-600 border border-slate-200 shrink-0 transition">Críticos</button>
+            <button onclick="filterAudits('pix', this)" class="audit-pill px-3 py-1.5 rounded-full text-[11px] font-semibold bg-white text-slate-600 border border-slate-200 shrink-0 transition">PIX Agendado</button>
+            <button onclick="filterAudits('duplicado', this)" class="audit-pill px-3 py-1.5 rounded-full text-[11px] font-semibold bg-white text-slate-600 border border-slate-200 shrink-0 transition">Duplicados</button>
+            <button onclick="filterAudits('aprovado', this)" class="audit-pill px-3 py-1.5 rounded-full text-[11px] font-semibold bg-white text-slate-600 border border-slate-200 shrink-0 transition">Aprovados</button>
+          </div>
+
+          <!-- Lista de Auditorias Expansíveis -->
+          <div id="auditCardsList" class="space-y-3"></div>
+        </section>
+
+        <!-- ========================================================= -->
+        <!-- TELA 3: RECIBOS (COFRE DIGITAL & RASTREABILIDADE)         -->
+        <!-- ========================================================= -->
+        <section id="screen-recibos" class="tab-screen space-y-3.5">
+
+          <!-- Busca em Tempo Real -->
+          <div class="fintech-card p-3">
+            <div class="relative">
+              <i class="fas fa-magnifying-glass text-slate-400 text-xs absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+              <input
+                id="receiptSearchInput"
+                type="text"
+                oninput="renderReceipts()"
+                placeholder="Buscar por fornecedor, CNPJ ou hash..."
+                class="w-full bg-slate-100 rounded-xl pl-9 pr-3 py-2 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emeraldBrand/40 focus:bg-white transition"
+              />
+            </div>
+
+            <!-- Filtros por Categoria -->
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar mt-2.5">
+              <button onclick="filterReceipts('Todos', this)" class="rec-pill active px-3 py-1 rounded-full text-[10.5px] font-bold bg-emeraldDeep text-white shrink-0 transition">Todos</button>
+              <button onclick="filterReceipts('Material', this)" class="rec-pill px-3 py-1 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-600 shrink-0 transition">Material</button>
+              <button onclick="filterReceipts('Mão de Obra', this)" class="rec-pill px-3 py-1 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-600 shrink-0 transition">Mão de Obra</button>
+              <button onclick="filterReceipts('Elétrica/Hidr.', this)" class="rec-pill px-3 py-1 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-600 shrink-0 transition">Elétrica/Hidr.</button>
+            </div>
+          </div>
+
+          <!-- Botão Destaque Prestação de Contas -->
+          <button onclick="openAccountabilityReport()" class="w-full fintech-card p-3 flex items-center justify-between bg-gradient-to-r from-slate-900 to-teal-950 text-white cursor-pointer">
+            <div class="flex items-center gap-2.5 text-left">
+              <div class="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center">
+                <i class="fas fa-file-contract text-sm"></i>
+              </div>
+              <div>
+                <div class="text-xs font-bold">Gerar Relatório de Prestação de Contas</div>
+                <div class="text-[10px] text-slate-300">Consolidado auditado com hashes SHA-256</div>
+              </div>
+            </div>
+            <i class="fas fa-chevron-right text-emerald-300 text-xs"></i>
+          </button>
+
+          <!-- Lista de Comprovantes -->
+          <div id="receiptsList" class="space-y-2.5"></div>
+        </section>
+
+        <!-- ========================================================= -->
+        <!-- TELA 4: ASSISTENTE (COPILOTO DE OBRA & COBRANÇA)          -->
+        <!-- ========================================================= -->
+        <section id="screen-assistente" class="tab-screen space-y-3">
+
+          <!-- Banner do Copiloto -->
+          <div class="fintech-card p-3.5 bg-gradient-to-r from-slateDark to-tealDeep text-white flex items-center gap-3">
+            <div class="w-10 h-10 rounded-2xl bg-emeraldBrand/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0">
+              <i class="fas fa-robot text-lg"></i>
+            </div>
+            <div>
+              <div class="flex items-center gap-1.5">
+                <h2 class="font-display font-bold text-xs">Copiloto Jurídico &amp; Financeiro</h2>
+                <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+              </div>
+              <p class="text-[10.5px] text-slate-300 leading-snug mt-0.5">
+                Gera prestações de contas, notificações de glosa e cobranças formais prontas para WhatsApp.
+              </p>
+            </div>
+          </div>
+
+          <!-- Sugestões Rápidas Clicáveis -->
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <button onclick="sendQuickPrompt('Gerar Prestação de Contas')" class="px-3 py-1.5 rounded-full bg-white border border-emerald-200 text-emerald-800 text-[10.5px] font-bold shrink-0 hover:bg-emerald-50 transition cursor-pointer">
+              📄 Gerar Prestação de Contas
+            </button>
+            <button onclick="sendQuickPrompt('Cobrar Estorno PIX Agendado')" class="px-3 py-1.5 rounded-full bg-white border border-rose-200 text-rose-700 text-[10.5px] font-bold shrink-0 hover:bg-rose-50 transition cursor-pointer">
+              🚨 Cobrar Estorno PIX Agendado
+            </button>
+            <button onclick="sendQuickPrompt('Resumo de Economia para Cliente')" class="px-3 py-1.5 rounded-full bg-white border border-sky-200 text-sky-800 text-[10.5px] font-bold shrink-0 hover:bg-sky-50 transition cursor-pointer">
+              💰 Resumo de Economia para Cliente
+            </button>
+          </div>
+
+          <!-- Feed de Mensagens -->
+          <div id="chatMessages" class="space-y-3 pb-14"></div>
+
+          <!-- Input Fixo de Mensagem dentro da Aba Assistente -->
+          <div class="sticky bottom-0 pt-2 bg-gradient-to-t from-[#F1F5F9] via-[#F1F5F9] to-transparent">
+            <form onsubmit="handleChatSubmit(event)" class="flex items-center gap-2 bg-white border border-slate-200 rounded-2xl p-1.5 shadow-md">
+              <input
+                id="chatInput"
+                type="text"
+                placeholder="Peça uma cobrança, glosa ou resumo..."
+                class="flex-1 bg-transparent px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
+              />
+              <button type="submit" class="w-9 h-9 rounded-xl bg-emeraldDeep hover:bg-emerald-700 text-white flex items-center justify-center transition cursor-pointer shrink-0">
+                <i class="fas fa-paper-plane text-xs"></i>
+              </button>
+            </form>
+          </div>
+        </section>
+
+        <!-- ========================================================= -->
+        <!-- TELA 5: CONQUISTAS (GOVERNANÇA & GAMIFICAÇÃO)             -->
+        <!-- ========================================================= -->
+        <section id="screen-conquistas" class="tab-screen space-y-4">
+
+          <!-- Card de Nível -->
+          <div class="hero-gradient rounded-2xl p-4 text-white shadow-lg">
+            <div class="flex items-center justify-between mb-3">
+              <div class="flex items-center gap-3">
+                <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-slate-950 text-xl shadow-md">
+                  <i class="fas fa-crown"></i>
+                </div>
+                <div>
+                  <span class="text-[10px] font-mono uppercase tracking-wider text-amber-300 font-bold">Governança &amp; Rigor</span>
+                  <h2 class="font-display font-bold text-base">Auditor Mestre • Nível 7</h2>
+                  <p class="text-[11px] text-slate-300">Top 3% em conformidade fiscal de obras</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Barra de XP -->
+            <div class="bg-slate-950/40 rounded-xl p-3 border border-white/10 mb-3">
+              <div class="flex justify-between text-[11px] font-semibold mb-1.5">
+                <span class="text-slate-300">Progresso para Nível 8 (Auditor Forense Sênior)</span>
+                <span class="font-mono text-amber-300">4.280 / 5.000 XP</span>
+              </div>
+              <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                <div class="h-full bg-gradient-to-r from-amber-400 via-emeraldBrand to-teal-300 rounded-full" style="width: 85.6%"></div>
+              </div>
+            </div>
+
+            <!-- Contador de Dias sem Glosa -->
+            <div class="flex items-center justify-between bg-white/10 rounded-xl px-3.5 py-2.5 border border-white/15">
+              <div class="flex items-center gap-2.5">
+                <i class="fas fa-shield-heart text-emerald-300 text-base"></i>
+                <div>
+                  <div class="text-xs font-bold text-white">45 dias blindados</div>
+                  <div class="text-[10px] text-slate-300">Sequência recorde sem pagamentos indevidos</div>
+                </div>
+              </div>
+              <span class="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-500/25 text-emerald-200 border border-emerald-400/30">STREAK 🔥</span>
+            </div>
+          </div>
+
+          <!-- Grid de Medalhas Interativas -->
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="font-display font-bold text-xs text-slate-900">Medalhas de Auditoria</h3>
+              <span class="text-[10px] font-semibold text-slate-500">Toque para inspecionar</span>
+            </div>
+            <div id="medalsGrid" class="grid grid-cols-2 gap-2.5"></div>
+          </div>
+        </section>
+
+      </main>
+
+      <!-- BARRA DE NAVEGAÇÃO INFERIOR (BOTTOM TAB BAR ANDROID) -->
+      <nav class="bottom-nav">
+        <button id="nav-inicio" onclick="switchTab('inicio')" class="nav-btn active">
+          <i class="fas fa-chart-pie"></i>
+          <span>Início</span>
+        </button>
+
+        <button id="nav-recibos" onclick="switchTab('recibos')" class="nav-btn">
+          <i class="fas fa-vault"></i>
+          <span>Recibos</span>
+        </button>
+
+        <button id="nav-auditar" onclick="switchTab('auditar')" class="nav-center-wrap">
+          <div class="nav-center-fab">
+            <i class="fas fa-shield-halved"></i>
+          </div>
+          <span class="nav-center-label">Auditar</span>
+        </button>
+
+        <button id="nav-assistente" onclick="switchTab('assistente')" class="nav-btn">
+          <i class="fas fa-wand-magic-sparkles"></i>
+          <span>Assistente</span>
+        </button>
+
+        <button id="nav-conquistas" onclick="switchTab('conquistas')" class="nav-btn">
+          <i class="fas fa-trophy"></i>
+          <span>Conquistas</span>
+        </button>
+      </nav>
+
+      <!-- MODAL / BOTTOM-SHEET (RAIO-X & RELATÓRIO PRESTAÇÃO DE CONTAS) -->
+      <div id="bottomSheetBackdrop" class="sheet-backdrop" onclick="closeBottomSheet(event)">
+        <div class="sheet-panel" onclick="event.stopPropagation()">
+          <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-3"></div>
+          <div id="bottomSheetContent"></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- JAVASCRIPT PURO AUTOCONTIDO -->
+  <script>
+    // =========================================================================
+    // BASE DE DADOS INTERATIVA POR OBRA
+    // =========================================================================
+    const PROJECTS_DATA = {
+      villa: {
+        id: 'villa',
+        name: 'Residencial Villa Verde',
+        subtitle: 'Et. Acabamento',
+        client: 'Dr. Henrique Vasconcelos',
+        budget: 320000,
+        spent: 218880,
+        savings: 14380,
+        score: 94,
+        auditedCount: 142,
+        blockedCount: 7,
+        stages: [
+          { name: 'Fundação & Estrutura', planned: 85000, actual: 83200, note: 'Economia de R$ 1.800 na compra antecipada de aço CA-50.' },
+          { name: 'Alvenaria & Vedação', planned: 72000, actual: 71480, note: 'Dentro do orçamento SINAPI (-0,7%).' },
+          { name: 'Elétrica & Hidráulica', planned: 68000, actual: 64200, note: '2 cobranças duplicadas bloqueadas pelo Copiloto.' },
+          { name: 'Acabamento & Revest.', planned: 95000, actual: 0, note: 'Fase iniciando esta semana com cotação auditada.' }
+        ]
+      },
+      jardins: {
+        id: 'jardins',
+        name: 'Reforma Apt. 402 Jardins',
+        subtitle: 'Et. Elétrica',
+        client: 'Arq. Camila Monteiro',
+        budget: 145000,
+        spent: 89900,
+        savings: 6920,
+        score: 97,
+        auditedCount: 68,
+        blockedCount: 4,
+        stages: [
+          { name: 'Demolição & Caçambas', planned: 18000, actual: 17500, note: 'Manifestos MTR validados.' },
+          { name: 'Alvenaria & Drywall', planned: 32000, actual: 31800, note: 'Execução 100% conforme.' },
+          { name: 'Elétrica & Automação', planned: 45000, actual: 40600, note: 'Desconto negociado em cabos flexíveis.' },
+          { name: 'Marcenaria & Pintura', planned: 50000, actual: 0, note: 'Aguardando medição final.' }
+        ]
+      },
+      studio: {
+        id: 'studio',
+        name: 'Studio Comercial Prime',
+        subtitle: 'Et. Alvenaria',
+        client: 'Grupo Horizonte Imóveis',
+        budget: 210000,
+        spent: 112400,
+        savings: 9150,
+        score: 89,
+        auditedCount: 84,
+        blockedCount: 5,
+        stages: [
+          { name: 'Infraestrutura & Piso', planned: 60000, actual: 59100, note: 'Concreto usinado auditado por m³.' },
+          { name: 'Alvenaria Estrutural', planned: 55000, actual: 53300, note: 'Bloqueado PIX agendado de fornecedor.' },
+          { name: 'Instalações Prediais', planned: 48000, actual: 0, note: 'Programado para próximo ciclo.' },
+          { name: 'Fachada & Vidros', planned: 47000, actual: 0, note: 'Em fase de homologação de CNPJ.' }
+        ]
+      }
+    };
+
+    // Lista dinâmica de auditorias forenses
+    let AUDITS_LIST = [
+      {
+        id: 'AUD-904',
+        type: 'pix',
+        severity: 'critico',
+        supplier: 'Hidráulica Express Ltda',
+        cnpj: '34.812.904/0001-55',
+        amount: 3450.00,
+        date: 'Hoje, 11:42',
+        title: 'PIX Agendado Detectado (Não Liquidado)',
+        summary: 'Comprovante enviado é um agendamento para 15/12, sem liquidação efetiva no BACEN.',
+        rule: 'Regra #02 • Bloqueio Automático de Agendamento PIX',
+        hash: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        whatsappMsg: 'Olá, Hidráulica Express Ltda! Nosso sistema AuditaObra identificou que o comprovante de R$ 3.450,00 enviado hoje refere-se a um *PIX Agendado* (não liquidado). Para liberação da entrega e baixa financeira, solicitamos o envio do comprovante definitivo com autenticação E2E.'
+      },
+      {
+        id: 'AUD-903',
+        type: 'duplicado',
+        severity: 'critico',
+        supplier: 'Depósito Constrular S.A.',
+        cnpj: '12.409.771/0001-18',
+        amount: 1890.00,
+        date: 'Ontem, 17:15',
+        title: 'Nota Fiscal Duplicada (Colisão SHA-256)',
+        summary: 'Mesma chave NF-e e assinatura digital já lançadas no recibo #REC-881 em 02/12.',
+        rule: 'Regra #03 • Integridade Criptográfica SHA-256',
+        hash: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4',
+        whatsappMsg: 'Prezado Depósito Constrular S.A., identificamos na auditoria forense que a cobrança de R$ 1.890,00 possui a mesma chave fiscal e hash SHA-256 já quitados em 02/12. Favor desconsiderar esta fatura duplicada.'
+      },
+      {
+        id: 'AUD-902',
+        type: 'critico',
+        severity: 'alerta',
+        supplier: 'EletroTech Instalações ME',
+        cnpj: '27.990.114/0001-09',
+        amount: 4120.00,
+        date: '06/12/2026',
+        title: 'Sobrepreço +28% acima do Benchmark SINAPI',
+        summary: 'Cabo flexível 6mm cobrado a R$ 9,80/m (referência SINAPI regional: R$ 7,65/m).',
+        rule: 'Regra #04 • Auditoria Paramétrica SINAPI / Mercado',
+        hash: '4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a',
+        whatsappMsg: 'Olá, EletroTech Instalações! Na conferência técnica da planilha de R$ 4.120,00, constatamos variação de +28% nos cabos flexíveis em relação à tabela SINAPI vigente. Podemos alinhar o ajuste de R$ 900,00 antes da aprovação?'
+      },
+      {
+        id: 'AUD-901',
+        type: 'aprovado',
+        severity: 'aprovado',
+        supplier: 'Cimentos & Argamassas Planalto',
+        cnpj: '09.118.432/0001-72',
+        amount: 2640.00,
+        date: '05/12/2026',
+        title: 'Comprovante 100% Íntegro & Liquidado',
+        summary: 'CNPJ Ativo, CNAE compatível, PIX E2E liquidado e valor 3,4% abaixo da média.',
+        rule: 'Aprovado em 4 camadas forenses',
+        hash: '2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae',
+        whatsappMsg: 'Comprovante de R$ 2.640,00 (Cimentos & Argamassas Planalto) auditado e aprovado com sucesso pelo AuditaObra.'
+      }
+    ];
+
+    // Cofre Digital de Recibos
+    const RECEIPTS_DATA = [
+      {
+        id: 'REC-892',
+        supplier: 'Cimentos & Argamassas Planalto',
+        cnpj: '09.118.432/0001-72',
+        category: 'Material',
+        amount: 2640.00,
+        date: '05/12/2026',
+        status: 'Auditado OK',
+        statusColor: 'emerald',
+        hash: '2c26b46b...6266e7ae',
+        fullHash: '2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae',
+        items: '40x Cimento CP-II 50kg • 25x Argamassa AC-III',
+        pixE2E: 'E00416968202612051422981234',
+        sinapiDiff: '-3,4% abaixo da tabela'
+      },
+      {
+        id: 'REC-891',
+        supplier: 'Hidráulica Express Ltda',
+        cnpj: '34.812.904/0001-55',
+        category: 'Elétrica/Hidr.',
+        amount: 3450.00,
+        date: '08/12/2026',
+        status: 'PIX Agendado',
+        statusColor: 'rose',
+        hash: 'e3b0c442...7852b855',
+        fullHash: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        items: 'Tubos PPR Termofusão + Registros de Gaveta Deca',
+        pixE2E: 'AGENDADO (Pendente Liquidação)',
+        sinapiDiff: 'Bloqueado preventivamente'
+      },
+      {
+        id: 'REC-890',
+        supplier: 'Mestre Carlos & Equipe Alvenaria',
+        cnpj: '41.223.890/0001-31',
+        category: 'Mão de Obra',
+        amount: 6800.00,
+        date: '04/12/2026',
+        status: 'Auditado OK',
+        statusColor: 'emerald',
+        hash: '9f86d081...f00a08',
+        fullHash: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+        items: 'Medição Quinzenal #06 • Reboco Interno e Contrapiso',
+        pixE2E: 'E60701190202612041810554321',
+        sinapiDiff: 'Conforme contrato assinado'
+      },
+      {
+        id: 'REC-889',
+        supplier: 'EletroTech Instalações ME',
+        cnpj: '27.990.114/0001-09',
+        category: 'Elétrica/Hidr.',
+        amount: 4120.00,
+        date: '06/12/2026',
+        status: 'Sobrepreço +28%',
+        statusColor: 'amber',
+        hash: '4b227777...acdabf8a',
+        fullHash: '4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a',
+        items: '300m Cabo Flexível 6mm + Disjuntores DIN',
+        pixE2E: 'Retido aguardando revisão',
+        sinapiDiff: '+28% acima do SINAPI'
+      },
+      {
+        id: 'REC-888',
+        supplier: 'Cerâmica & Porcelanato Bella Casa',
+        cnpj: '18.654.321/0001-88',
+        category: 'Material',
+        amount: 9450.00,
+        date: '01/12/2026',
+        status: 'Auditado OK',
+        statusColor: 'emerald',
+        hash: '5e884898...aabbcc11',
+        fullHash: '5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8',
+        items: '68m² Porcelanato Acetinado 90x90 Retificado',
+        pixE2E: 'E90400888202612011035998877',
+        sinapiDiff: '-5,1% desconto negociado'
+      }
+    ];
+
+    // Medalhas de Governança
+    const MEDALS_DATA = [
+      {
+        title: 'Caçador de PIX Falso',
+        desc: 'Bloqueou 5+ agendamentos PIX antes da saída de caixa.',
+        icon: 'fa-shield-halved',
+        color: 'emerald',
+        unlocked: true,
+        xp: '+650 XP'
+      },
+      {
+        title: 'Guardião SHA-256',
+        desc: 'Impediu 100% das notas fiscais duplicadas no trimestre.',
+        icon: 'fa-fingerprint',
+        color: 'sky',
+        unlocked: true,
+        xp: '+500 XP'
+      },
+      {
+        title: 'Olho de Águia SINAPI',
+        desc: 'Gerou mais de R$ 10.000 em economia auditada.',
+        icon: 'fa-chart-line',
+        color: 'amber',
+        unlocked: true,
+        xp: '+800 XP'
+      },
+      {
+        title: 'Transparência Total',
+        desc: 'Enviou 10 prestações de contas auditadas ao cliente.',
+        icon: 'fa-file-circle-check',
+        color: 'emerald',
+        unlocked: true,
+        xp: '+450 XP'
+      },
+      {
+        title: '100 Dias Sem Glosa',
+        desc: 'Mantenha a obra por 100 dias consecutivos sem perda.',
+        icon: 'fa-lock',
+        color: 'slate',
+        unlocked: false,
+        xp: 'Faltam 55 dias'
+      },
+      {
+        title: 'Mestre Multi-Obras',
+        desc: 'Gerencie 5 obras simultâneas com Score acima de 95.',
+        icon: 'fa-lock',
+        color: 'slate',
+        unlocked: false,
+        xp: '3 / 5 obras'
+      }
+    ];
+
+    let currentProjectKey = 'villa';
+    let currentAuditFilter = 'todos';
+    let currentReceiptCategory = 'Todos';
+
+    // =========================================================================
+    // UTILITÁRIOS DE FORMATO E UI
+    // =========================================================================
+    function formatBRL(val) {
+      return val.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toastMsg').textContent = msg;
+      toast.classList.add('show');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => toast.classList.remove('show'), 2800);
+    }
+
+    function copyTextToClipboard(text, successMessage = 'Copiado para o WhatsApp!') {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(successMessage)).catch(() => fallbackCopy(text, successMessage));
+      } else {
+        fallbackCopy(text, successMessage);
+      }
+    }
+
+    function fallbackCopy(text, successMessage) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast(successMessage);
+    }
+
+    function setViewportMode(mode) {
+      const vp = document.getElementById('appViewport');
+      const btnM = document.getElementById('btnModeMobile');
+      const btnF = document.getElementById('btnModeFull');
+      if (mode === 'fullscreen') {
+        vp.classList.add('fullscreen-mode');
+        btnF.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-emeraldDeep text-white flex items-center gap-1.5 transition';
+        btnM.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5 transition';
+      } else {
+        vp.classList.remove('fullscreen-mode');
+        btnM.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-emeraldDeep text-white flex items-center gap-1.5 transition';
+        btnF.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5 transition';
+      }
+    }
+
+    // =========================================================================
+    // NAVEGAÇÃO ENTRE TELAS
+    // =========================================================================
+    function switchTab(tabName) {
+      document.querySelectorAll('.tab-screen').forEach(el => el.classList.remove('active'));
+      document.getElementById(`screen-${tabName}`).classList.add('active');
+
+      document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.remove('active'));
+      const navTarget = document.getElementById(`nav-${tabName}`);
+      if (navTarget) navTarget.classList.add('active');
+
+      const centerWrap = document.getElementById('nav-auditar');
+      if (tabName === 'auditar') {
+        centerWrap.classList.add('active');
+      } else {
+        centerWrap.classList.remove('active');
+      }
+
+      document.getElementById('mainScroll').scrollTop = 0;
+    }
+
+    // =========================================================================
+    // TROCA DE OBRA ATIVA (ATUALIZA KPIS E GRÁFICO)
+    // =========================================================================
+    function handleProjectChange(projectKey) {
+      currentProjectKey = projectKey;
+      const proj = PROJECTS_DATA[projectKey];
+      const pct = ((proj.spent / proj.budget) * 100).toFixed(1);
+      const balance = proj.budget - proj.spent;
+
+      document.getElementById('heroProjectName').textContent = proj.name;
+      document.getElementById('heroProjectClient').textContent = `Proprietário: ${proj.client}`;
+      document.getElementById('heroScore').innerHTML = `${proj.score}<span class="text-xs text-sky-300">/100</span>`;
+      document.getElementById('heroPercentLabel').textContent = `${pct}% do teto`;
+      document.getElementById('heroSpent').textContent = formatBRL(proj.spent);
+      document.getElementById('heroBudget').textContent = `de ${formatBRL(proj.budget)}`;
+      document.getElementById('heroProgressBar').style.width = `${pct}%`;
+      document.getElementById('heroSavings').textContent = `+ ${formatBRL(proj.savings)}`;
+
+      document.getElementById('kpiAuditedCount').textContent = proj.auditedCount;
+      document.getElementById('kpiBlockedCount').textContent = String(proj.blockedCount).padStart(2, '0');
+      document.getElementById('kpiBalance').textContent = `R$ ${(balance / 1000).toFixed(1).replace('.', ',')}k`;
+
+      document.getElementById('auditKpiSavings').textContent = formatBRL(proj.savings).replace(',00', '');
+      document.getElementById('auditKpiScore').textContent = `${proj.score} / 100`;
+
+      renderStageChart(proj);
+      showToast(`Obra ativa: ${proj.name}`);
+    }
+
+    function renderStageChart(proj) {
+      const container = document.getElementById('stageChartContainer');
+      const maxVal = Math.max(...proj.stages.map(s => Math.max(s.planned, s.actual)));
+
+      container.innerHTML = proj.stages.map((st, idx) => {
+        const wPlanned = (st.planned / maxVal) * 100;
+        const wActual = (st.actual / maxVal) * 100;
+        return `
+          <div onclick="inspectStage(${idx})" class="cursor-pointer group">
+            <div class="flex justify-between text-[11px] mb-1">
+              <span class="font-semibold text-slate-700 group-hover:text-emeraldDeep transition">${st.name}</span>
+              <span class="font-mono text-[10px] text-slate-500">${formatBRL(st.actual)} / ${formatBRL(st.planned)}</span>
+            </div>
+            <div class="space-y-1">
+              <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                <div class="h-full bg-slate-300 rounded-full transition-all duration-500" style="width: ${wPlanned}%"></div>
+              </div>
+              <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                <div class="h-full bg-gradient-to-r from-emeraldBrand to-emeraldDeep rounded-full transition-all duration-500" style="width: ${wActual}%"></div>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function inspectStage(idx) {
+      const st = PROJECTS_DATA[currentProjectKey].stages[idx];
+      const banner = document.getElementById('stageInspectBanner');
+      banner.innerHTML = `
+        <span class="text-slate-800 font-medium"><i class="fas fa-magnifying-glass-chart text-emeraldDeep mr-1"></i> ${st.note}</span>
+      `;
+    }
+
+    function renderRecentEvents() {
+      const container = document.getElementById('recentEventsList');
+      container.innerHTML = AUDITS_LIST.slice(0, 3).map(item => {
+        const badgeMap = {
+          critico: 'bg-rose-50 text-rose-700 border-rose-200',
+          alerta: 'bg-amber-50 text-amber-700 border-amber-200',
+          aprovado: 'bg-emerald-50 text-emerald-700 border-emerald-200'
+        };
+        const iconMap = {
+          critico: 'fa-triangle-exclamation text-rose-500',
+          alerta: 'fa-circle-exclamation text-amber-500',
+          aprovado: 'fa-circle-check text-emerald-500'
+        };
+        return `
+          <div onclick="switchTab('auditar')" class="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 transition cursor-pointer">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <i class="fas ${iconMap[item.severity]} text-sm shrink-0"></i>
+              <div class="min-w-0">
+                <div class="text-xs font-bold text-slate-800 truncate">${item.title}</div>
+                <div class="text-[10px] text-slate-500 truncate">${item.supplier} • ${item.date}</div>
+              </div>
+            </div>
+            <span class="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-lg border shrink-0 ${badgeMap[item.severity]}">
+              ${formatBRL(item.amount)}
+            </span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // TELA 2: MOTOR FORENSE & SIMULADOR EM 4 ETAPAS
+    // =========================================================================
+    const SCENARIOS = {
+      pix_agendado: {
+        type: 'pix',
+        severity: 'critico',
+        supplier: 'Metalúrgica Nova Era Ltda',
+        cnpj: '45.771.209/0001-84',
+        amount: 3450.00,
+        title: 'PIX Agendado Detectado (Bloqueado)',
+        summary: 'Documento possui marcação de agendamento futuro sem código E2E liquidado no BACEN.',
+        rule: 'Regra #02 • Bloqueio Automático de Agendamento PIX',
+        hash: 'a94a8fe5ccb19ba61c4c0873d391e987982fbbd3e3b0c44298fc1c149afbf4c8',
+        steps: ['CNPJ Ativo ✓', 'AGENDADO ✕', 'Hash Único ✓', 'SINAPI OK ✓'],
+        verdictClass: 'bg-rose-50 border-rose-200 text-rose-900',
+        verdictIcon: 'fa-shield-xmark text-rose-600',
+        verdictTitle: 'BLOQUEIO PREVENTIVO: PIX Agendado (R$ 3.450,00)',
+        verdictText: 'Risco alto de cancelamento após saída do material. O Copiloto bloqueou o lançamento e gerou a notificação de cobrança.',
+        whatsappMsg: 'Olá, Metalúrgica Nova Era! Nosso sistema AuditaObra identificou que o comprovante de R$ 3.450,00 enviado é um *PIX Agendado*. Para prosseguirmos com a baixa, por favor encaminhe o comprovante definitivo após a liquidação.'
+      },
+      nota_duplicada: {
+        type: 'duplicado',
+        severity: 'critico',
+        supplier: 'Madeireira Serra Azul S.A.',
+        cnpj: '19.302.441/0001-60',
+        amount: 1890.00,
+        title: 'Duplicidade Detectada via SHA-256',
+        summary: 'Assinatura criptográfica idêntica ao comprovante #REC-874 já pago anteriormente.',
+        rule: 'Regra #03 • Integridade Criptográfica SHA-256',
+        hash: '7c4a8d09ca3762af61e59520943dc26494f8941b2b0b822cd15d6c15b0f00a08',
+        steps: ['CNPJ Ativo ✓', 'Liquidado ✓', 'COLISÃO HASH ✕', 'SINAPI OK ✓'],
+        verdictClass: 'bg-rose-50 border-rose-200 text-rose-900',
+        verdictIcon: 'fa-copy text-rose-600',
+        verdictTitle: 'FRAUDE / ERRO EVITADO: Nota Duplicada (R$ 1.890,00)',
+        verdictText: 'A assinatura SHA-256 deste arquivo já existe no cofre da obra. Pagamento em duplicidade impedido automaticamente.',
+        whatsappMsg: 'Prezada Madeireira Serra Azul, o AuditaObra detectou duplicidade na fatura de R$ 1.890,00 (mesmo hash fiscal já liquidado anteriormente). Favor cancelar a segunda cobrança.'
+      },
+      sobrepreco: {
+        type: 'critico',
+        severity: 'alerta',
+        supplier: 'TuboForte Materiais Hidráulicos',
+        cnpj: '28.554.901/0001-12',
+        amount: 4120.00,
+        title: 'Sobrepreço +28% vs Benchmark SINAPI',
+        summary: 'Itens hidráulicos 28% acima da mediana regional SINAPI para esta praça.',
+        rule: 'Regra #04 • Auditoria Paramétrica SINAPI / Mercado',
+        hash: 'd4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35',
+        steps: ['CNPJ Ativo ✓', 'Liquidado ✓', 'Hash Único ✓', '+28% SINAPI ⚠'],
+        verdictClass: 'bg-amber-50 border-amber-200 text-amber-950',
+        verdictIcon: 'fa-triangle-exclamation text-amber-600',
+        verdictTitle: 'ALERTA DE SOBREPREÇO: +28% acima do SINAPI',
+        verdictText: 'Diferença de R$ 901,25 acima do preço justo de referência. Recomendado solicitar desconto ou estorno parcial.',
+        whatsappMsg: 'Olá, TuboForte! Na auditoria da NF de R$ 4.120,00 identificamos variação de +28% acima da referência SINAPI. Conseguimos revisar o desconto comercial antes da liquidação?'
+      },
+      integro: {
+        type: 'aprovado',
+        severity: 'aprovado',
+        supplier: 'Revestimentos & Pedras Nobres',
+        cnpj: '11.882.340/0001-95',
+        amount: 2640.00,
+        title: 'Comprovante 100% Íntegro & Liquidado',
+        summary: 'Todas as 4 camadas forenses aprovadas sem ressalvas.',
+        rule: 'Aprovado em 4 camadas forenses',
+        hash: '6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b',
+        steps: ['CNPJ Ativo ✓', 'PIX E2E OK ✓', 'Hash Único ✓', '-4,2% SINAPI ✓'],
+        verdictClass: 'bg-emerald-50 border-emerald-200 text-emerald-950',
+        verdictIcon: 'fa-circle-check text-emerald-600',
+        verdictTitle: 'APROVADO COM EXCELÊNCIA (Score 100/100)',
+        verdictText: 'CNPJ regular, PIX liquidado no BACEN, documento inédito e preço 4,2% abaixo da média de mercado.',
+        whatsappMsg: 'Comprovante de R$ 2.640,00 (Revestimentos & Pedras Nobres) auditado e aprovado 100% pelo AuditaObra.'
+      }
+    };
+
+    function runForensicSimulation() {
+      const scenarioKey = document.getElementById('scanScenario').value;
+      const sc = SCENARIOS[scenarioKey];
+      const stepsBox = document.getElementById('scanStepsBox');
+      const verdictBox = document.getElementById('scanVerdictBox');
+      const btn = document.getElementById('btnRunScan');
+
+      btn.disabled = true;
+      btn.classList.add('opacity-75');
+      verdictBox.classList.add('hidden');
+      stepsBox.classList.remove('hidden');
+
+      [1, 2, 3, 4].forEach(n => {
+        const row = document.getElementById(`step-${n}`);
+        row.className = 'flex items-center justify-between text-[11px] p-2 rounded-lg bg-slate-100 text-slate-500 transition';
+        row.querySelector('.step-status').textContent = 'Analisando...';
+      });
+
+      [1, 2, 3, 4].forEach((stepNum, idx) => {
+        setTimeout(() => {
+          const row = document.getElementById(`step-${stepNum}`);
+          const statusText = sc.steps[idx];
+          const isBad = statusText.includes('✕') || statusText.includes('⚠');
+          row.className = isBad
+            ? 'flex items-center justify-between text-[11px] p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold transition'
+            : 'flex items-center justify-between text-[11px] p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold transition';
+          row.querySelector('.step-status').textContent = statusText;
+
+          if (stepNum === 4) {
+            verdictBox.className = `mt-3 rounded-xl p-3 border text-xs ${sc.verdictClass}`;
+            verdictBox.innerHTML = `
+              <div class="flex items-start gap-2">
+                <i class="fas ${sc.verdictIcon} text-base mt-0.5"></i>
+                <div class="flex-1">
+                  <div class="font-bold">${sc.verdictTitle}</div>
+                  <p class="text-[11px] opacity-90 mt-1 leading-relaxed">${sc.verdictText}</p>
+                  <button onclick='copyTextToClipboard(${JSON.stringify(sc.whatsappMsg)}, "Contestação copiada para WhatsApp!")' class="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[10.5px] font-bold cursor-pointer">
+                    <i class="fab fa-whatsapp text-emerald-400"></i> Copiar Mensagem WhatsApp
+                  </button>
+                </div>
+              </div>
+            `;
+            verdictBox.classList.remove('hidden');
+
+            // Adiciona no topo da lista de auditorias
+            AUDITS_LIST.unshift({
+              id: `AUD-${Math.floor(905 + Math.random() * 90)}`,
+              type: sc.type,
+              severity: sc.severity,
+              supplier: sc.supplier,
+              cnpj: sc.cnpj,
+              amount: sc.amount,
+              date: 'Agora mesmo',
+              title: sc.title,
+              summary: sc.summary,
+              rule: sc.rule,
+              hash: sc.hash,
+              whatsappMsg: sc.whatsappMsg
+            });
+            renderAudits();
+            renderRecentEvents();
+
+            btn.disabled = false;
+            btn.classList.remove('opacity-75');
+            showToast('Varredura forense em 4 etapas concluída!');
+          }
+        }, (idx + 1) * 360);
+      });
+    }
+
+    function filterAudits(filterKey, btnEl) {
+      currentAuditFilter = filterKey;
+      document.querySelectorAll('.audit-pill').forEach(b => {
+        b.className = 'audit-pill px-3 py-1.5 rounded-full text-[11px] font-semibold bg-white text-slate-600 border border-slate-200 shrink-0 transition';
+      });
+      btnEl.className = 'audit-pill active px-3 py-1.5 rounded-full text-[11px] font-bold bg-slate-900 text-white shrink-0 transition';
+      renderAudits();
+    }
+
+    function toggleAuditExpand(id) {
+      const detail = document.getElementById(`detail-${id}`);
+      detail.classList.toggle('hidden');
+    }
+
+    function renderAudits() {
+      const container = document.getElementById('auditCardsList');
+      const filtered = AUDITS_LIST.filter(item => {
+        if (currentAuditFilter === 'todos') return true;
+        if (currentAuditFilter === 'critico') return item.severity === 'critico' || item.severity === 'alerta';
+        return item.type === currentAuditFilter;
+      });
+
+      container.innerHTML = filtered.map(item => {
+        const styles = {
+          critico: {
+            border: 'border-l-4 border-l-rose-500',
+            badge: 'bg-rose-50 text-rose-700 border-rose-200',
+            label: 'CRÍTICO'
+          },
+          alerta: {
+            border: 'border-l-4 border-l-amber-500',
+            badge: 'bg-amber-50 text-amber-700 border-amber-200',
+            label: 'ALERTA SINAPI'
+          },
+          aprovado: {
+            border: 'border-l-4 border-l-emerald-500',
+            badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+            label: 'ÍNTREGO'
+          }
+        }[item.severity];
+
+        return `
+          <div class="fintech-card p-3.5 ${styles.border}">
+            <div onclick="toggleAuditExpand('${item.id}')" class="cursor-pointer">
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <span class="text-[9.5px] font-mono font-bold px-2 py-0.5 rounded border ${styles.badge}">${styles.label} • ${item.id}</span>
+                <span class="font-mono font-bold text-xs text-slate-900">${formatBRL(item.amount)}</span>
+              </div>
+              <h4 class="font-display font-bold text-xs text-slate-900 mt-1">${item.title}</h4>
+              <p class="text-[11px] text-slate-500 mt-0.5">${item.supplier} • <span class="font-mono text-[10px]">${item.cnpj}</span></p>
+              <div class="flex items-center justify-between mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-400">
+                <span>${item.date}</span>
+                <span class="font-bold text-emeraldDeep flex items-center gap-1">Detalhes Forenses <i class="fas fa-chevron-down text-[9px]"></i></span>
+              </div>
+            </div>
+
+            <!-- Área Expansível -->
+            <div id="detail-${item.id}" class="hidden mt-3 pt-3 border-t border-slate-200/80 space-y-2.5 text-[11px]">
+              <p class="text-slate-700 leading-relaxed">${item.summary}</p>
+              <div class="bg-slate-900 text-slate-200 rounded-xl p-2.5 font-mono text-[9.5px] space-y-1">
+                <div class="text-emerald-400 font-bold">${item.rule}</div>
+                <div class="truncate text-slate-400">SHA-256: ${item.hash}</div>
+              </div>
+              <button onclick='copyTextToClipboard(${JSON.stringify(item.whatsappMsg)}, "Mensagem de contestação copiada!")' class="w-full py-2.5 px-3 rounded-xl bg-emeraldDeep hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center justify-center gap-2 transition cursor-pointer">
+                <i class="fab fa-whatsapp text-sm"></i> Copiar Mensagem de Contestação WhatsApp
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // TELA 3: RECIBOS (COFRE DIGITAL & RAIO-X)
+    // =========================================================================
+    function filterReceipts(category, btnEl) {
+      currentReceiptCategory = category;
+      document.querySelectorAll('.rec-pill').forEach(b => {
+        b.className = 'rec-pill px-3 py-1 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-600 shrink-0 transition';
+      });
+      btnEl.className = 'rec-pill active px-3 py-1 rounded-full text-[10.5px] font-bold bg-emeraldDeep text-white shrink-0 transition';
+      renderReceipts();
+    }
+
+    function renderReceipts() {
+      const query = (document.getElementById('receiptSearchInput').value || '').toLowerCase().trim();
+      const container = document.getElementById('receiptsList');
+
+      const filtered = RECEIPTS_DATA.filter(r => {
+        const matchCat = currentReceiptCategory === 'Todos' || r.category === currentReceiptCategory;
+        const matchQuery = !query ||
+          r.supplier.toLowerCase().includes(query) ||
+          r.cnpj.toLowerCase().includes(query) ||
+          r.hash.toLowerCase().includes(query) ||
+          r.id.toLowerCase().includes(query);
+        return matchCat && matchQuery;
+      });
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div class="fintech-card p-6 text-center text-xs text-slate-500">
+            Nenhum comprovante encontrado para os filtros atuais.
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = filtered.map(r => {
+        const statusStyles = {
+          emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          rose: 'bg-rose-50 text-rose-700 border-rose-200',
+          amber: 'bg-amber-50 text-amber-700 border-amber-200'
+        }[r.statusColor];
+
+        return `
+          <div class="fintech-card p-3.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 mb-1">
+                  <span class="font-mono text-[10px] font-bold text-slate-400">${r.id}</span>
+                  <span class="text-[9.5px] font-bold px-2 py-0.5 rounded-full border ${statusStyles}">${r.status}</span>
+                </div>
+                <h4 class="font-display font-bold text-xs text-slate-900 truncate">${r.supplier}</h4>
+                <p class="font-mono text-[10px] text-slate-500 mt-0.5">CNPJ: ${r.cnpj}</p>
+              </div>
+              <div class="text-right shrink-0">
+                <div class="font-mono font-bold text-xs text-slate-900">${formatBRL(r.amount)}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">${r.date}</div>
+              </div>
+            </div>
+
+            <div class="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 text-[10px] font-mono text-slate-500 bg-slate-100 px-2 py-1 rounded-lg">
+                <i class="fas fa-fingerprint text-emeraldDeep"></i>
+                <span>SHA-256: ${r.hash}</span>
+              </div>
+              <button onclick="openReceiptXRay('${r.id}')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-tealDeep text-white text-[10.5px] font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0">
+                <i class="fas fa-x-ray text-emerald-300"></i> Raio-X
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function openReceiptXRay(receiptId) {
+      const r = RECEIPTS_DATA.find(item => item.id === receiptId);
+      if (!r) return;
+
+      const sheet = document.getElementById('bottomSheetContent');
+      sheet.innerHTML = `
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <span class="font-mono text-[10px] font-bold uppercase text-emeraldDeep">Raio-X Forense • ${r.id}</span>
+            <h3 class="font-display font-bold text-base text-slate-900">${r.supplier}</h3>
+          </div>
+          <button onclick="closeBottomSheet()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">
+            <i class="fas fa-xmark"></i>
+          </button>
+        </div>
+
+        <div class="bg-slate-900 text-white rounded-2xl p-3.5 mb-3">
+          <div class="flex justify-between items-baseline">
+            <span class="text-xs text-slate-300">Valor do Comprovante</span>
+            <span class="font-mono text-lg font-bold text-emerald-400">${formatBRL(r.amount)}</span>
+          </div>
+          <div class="font-mono text-[10px] text-slate-400 mt-1">CNPJ: ${r.cnpj} • Data: ${r.date}</div>
+        </div>
+
+        <div class="space-y-2 text-xs mb-4">
+          <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="text-[10px] font-bold uppercase text-slate-400">Itens Auditados</div>
+            <div class="font-semibold text-slate-800 mt-0.5">${r.items}</div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div class="text-[10px] font-bold uppercase text-slate-400">Autenticação BACEN</div>
+              <div class="font-mono text-[10.5px] font-semibold text-slate-800 mt-0.5 break-all">${r.pixE2E}</div>
+            </div>
+            <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div class="text-[10px] font-bold uppercase text-slate-400">Curva SINAPI</div>
+              <div class="font-semibold text-emerald-700 mt-0.5">${r.sinapiDiff}</div>
+            </div>
+          </div>
+          <div class="p-2.5 rounded-xl bg-slate-900 text-slate-300 font-mono text-[9.5px] break-all">
+            <span class="text-emerald-400 font-bold block mb-0.5">Assinatura SHA-256 Completa:</span>
+            ${r.fullHash}
+          </div>
+        </div>
+
+        <button onclick="openAccountabilityReport()" class="w-full py-3 rounded-xl bg-gradient-to-r from-emeraldBrand to-emeraldDeep text-white font-bold text-xs shadow-md flex items-center justify-center gap-2 cursor-pointer">
+          <i class="fas fa-file-export"></i> Gerar Relatório de Prestação de Contas
+        </button>
+      `;
+      document.getElementById('bottomSheetBackdrop').classList.add('open');
+    }
+
+    function openAccountabilityReport() {
+      const proj = PROJECTS_DATA[currentProjectKey];
+      const reportText = `📊 *PRESTAÇÃO DE CONTAS AUDITADA • AUDITAOBRA*
+🏗️ Obra: *${proj.name}*
+👤 Cliente: ${proj.client}
+💰 Orçamento Total: ${formatBRL(proj.budget)}
+✅ Executado Auditado: ${formatBRL(proj.spent)}
+🛡️ Economia Protegida IA: *${formatBRL(proj.savings)}*
+🔒 Score Forense: *${proj.score}/100* (${proj.auditedCount} recibos com hash SHA-256)
+
+Relatório verificado com rastreabilidade bancária e fiscal.`;
+
+      const sheet = document.getElementById('bottomSheetContent');
+      sheet.innerHTML = `
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <span class="font-mono text-[10px] font-bold uppercase text-emeraldDeep">Documento Auditado</span>
+            <h3 class="font-display font-bold text-base text-slate-900">Prestação de Contas Pronta</h3>
+          </div>
+          <button onclick="closeBottomSheet()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">
+            <i class="fas fa-xmark"></i>
+          </button>
+        </div>
+
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 font-mono text-[11px] text-slate-800 whitespace-pre-line leading-relaxed mb-4">${reportText}</div>
+
+        <button onclick='copyTextToClipboard(${JSON.stringify(reportText)}, "Prestação de contas copiada para WhatsApp!")' class="w-full py-3 rounded-xl bg-emeraldDeep hover:bg-emerald-700 text-white font-bold text-xs shadow-md flex items-center justify-center gap-2 cursor-pointer">
+          <i class="fab fa-whatsapp text-sm"></i> Compartilhar via WhatsApp
+        </button>
+      `;
+      document.getElementById('bottomSheetBackdrop').classList.add('open');
+    }
+
+    function closeBottomSheet(e) {
+      if (!e || e.target.id === 'bottomSheetBackdrop') {
+        document.getElementById('bottomSheetBackdrop').classList.remove('open');
+      }
+    }
+
+    function copyCollectionQuick() {
+      const proj = PROJECTS_DATA[currentProjectKey];
+      const msg = `Olá, ${proj.client}! Segue o status financeiro da obra *${proj.name}*: já auditamos ${proj.auditedCount} comprovantes com Score Forense ${proj.score}/100 e geramos ${formatBRL(proj.savings)} em economia protegida.`;
+      copyTextToClipboard(msg, 'Resumo de cobrança copiado para WhatsApp!');
+    }
+
+    // =========================================================================
+    // TELA 4: ASSISTENTE (COPILOTO DE OBRA & COBRANÇA)
+    // =========================================================================
+    const INITIAL_CHAT = [
+      {
+        sender: 'ai',
+        text: 'Olá! Sou o Copiloto AuditaObra. Analisei os 142 comprovantes da obra ativa e identifiquei 1 PIX agendado pendente de liquidação (R$ 3.450,00). Como posso ajudar agora?',
+        copyPayload: 'Olá! Identificamos um PIX agendado de R$ 3.450,00 na obra. Por favor, envie o comprovante definitivo após a liquidação bancária.'
+      }
+    ];
+
+    function renderChat() {
+      const container = document.getElementById('chatMessages');
+      container.innerHTML = INITIAL_CHAT.map(m => {
+        if (m.sender === 'user') {
+          return `
+            <div class="flex justify-end">
+              <div class="max-w-[82%] bg-slate-900 text-white rounded-2xl rounded-br-sm px-3.5 py-2.5 text-xs leading-relaxed shadow-sm">
+                ${m.text}
+              </div>
+            </div>
+          `;
+        }
+        return `
+          <div class="flex items-start gap-2">
+            <div class="w-7 h-7 rounded-xl bg-emeraldDeep text-white flex items-center justify-center text-xs shrink-0 mt-0.5">
+              <i class="fas fa-shield-halved"></i>
+            </div>
+            <div class="max-w-[85%] fintech-card p-3 rounded-tl-sm text-xs text-slate-800 leading-relaxed">
+              <div class="whitespace-pre-line">${m.text}</div>
+              ${m.copyPayload ? `
+                <button onclick='copyTextToClipboard(${JSON.stringify(m.copyPayload)}, "Texto copiado para WhatsApp!")' class="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10.5px] font-bold transition cursor-pointer">
+                  <i class="fab fa-whatsapp text-emerald-600"></i> Copiar para WhatsApp
+                </button>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function generateCopilotReply(promptText) {
+      const proj = PROJECTS_DATA[currentProjectKey];
+      const lower = promptText.toLowerCase();
+
+      if (lower.includes('prestação') || lower.includes('prestacao')) {
+        const msg = `📋 *Prestação de Contas - ${proj.name}*\n• Orçamento: ${formatBRL(proj.budget)}\n• Executado Auditado: ${formatBRL(proj.spent)}\n• Saldo Disponível: ${formatBRL(proj.budget - proj.spent)}\n• Economia Gerada IA: ${formatBRL(proj.savings)}\n• Integridade Forense: ${proj.score}/100`;
+        return {
+          text: `Aqui está a prestação de contas consolidada de *${proj.name}* pronta para envio:\n\n${msg}`,
+          copyPayload: msg
+        };
+      }
+
+      if (lower.includes('estorno') || lower.includes('pix')) {
+        const msg = `Prezado fornecedor (Hidráulica Express Ltda), identificamos que o comprovante de R$ 3.450,00 enviado para a obra *${proj.name}* corresponde a um *PIX Agendado*. Solicitamos o envio do comprovante definitivo com autenticação E2E ou o estorno imediato do lançamento.`;
+        return {
+          text: `Redigi uma notificação formal de cobrança para o PIX agendado detectado:\n\n"${msg}"`,
+          copyPayload: msg
+        };
+      }
+
+      const msg = `Olá, ${proj.client}! Na gestão da obra *${proj.name}*, nosso sistema AuditaObra já bloqueou ${proj.blockedCount} inconsistências (PIX agendado, duplicidade e sobrepreço SINAPI), gerando uma economia líquida protegida de *${formatBRL(proj.savings)}*.`;
+      return {
+        text: `Resumo executivo de economia preparado para o cliente:\n\n"${msg}"`,
+        copyPayload: msg
+      };
+    }
+
+    function sendQuickPrompt(text) {
+      INITIAL_CHAT.push({ sender: 'user', text });
+      const reply = generateCopilotReply(text);
+      INITIAL_CHAT.push({ sender: 'ai', text: reply.text, copyPayload: reply.copyPayload });
+      renderChat();
+      const scroll = document.getElementById('mainScroll');
+      scroll.scrollTop = scroll.scrollHeight;
+    }
+
+    function handleChatSubmit(e) {
+      e.preventDefault();
+      const input = document.getElementById('chatInput');
+      const val = input.value.trim();
+      if (!val) return;
+      input.value = '';
+      sendQuickPrompt(val);
+    }
+
+    // =========================================================================
+    // TELA 5: CONQUISTAS (GOVERNANÇA & MEDALHAS)
+    // =========================================================================
+    function renderMedals() {
+      const grid = document.getElementById('medalsGrid');
+      grid.innerHTML = MEDALS_DATA.map((m, idx) => {
+        const colorMap = {
+          emerald: 'bg-emerald-50 text-emerald-600 border-emerald-200',
+          sky: 'bg-sky-50 text-sky-600 border-sky-200',
+          amber: 'bg-amber-50 text-amber-600 border-amber-200',
+          slate: 'bg-slate-100 text-slate-400 border-slate-200'
+        }[m.color];
+
+        return `
+          <div onclick="inspectMedal(${idx})" class="fintech-card p-3 cursor-pointer ${m.unlocked ? '' : 'opacity-70'}">
+            <div class="flex items-center justify-between mb-2">
+              <div class="w-9 h-9 rounded-xl border flex items-center justify-center text-sm ${colorMap}">
+                <i class="fas ${m.icon}"></i>
+              </div>
+              <span class="font-mono text-[9.5px] font-bold px-2 py-0.5 rounded-full ${m.unlocked ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}">
+                ${m.xp}
+              </span>
+            </div>
+            <h4 class="font-display font-bold text-xs text-slate-900 leading-snug">${m.title}</h4>
+            <p class="text-[10px] text-slate-500 mt-1 leading-relaxed">${m.desc}</p>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function inspectMedal(idx) {
+      const m = MEDALS_DATA[idx];
+      showToast(`${m.unlocked ? 'Medalha Desbloqueada' : 'Meta em Progresso'}: ${m.title} (${m.xp})`);
+    }
+
+    // =========================================================================
+    // INICIALIZAÇÃO
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      handleProjectChange('villa');
+      renderRecentEvents();
+      renderAudits();
+      renderReceipts();
+      renderChat();
+      renderMedals();
+    });
+  </script>
+</body>
+</html>
