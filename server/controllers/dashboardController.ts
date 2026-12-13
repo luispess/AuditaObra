@@ -65,10 +65,9 @@ export async function getDashboardSummary(req: Request, res: Response): Promise<
   const challenges = rulesRow ? JSON.parse(rulesRow.challenges_json) : [];
   const activeChallenge = challenges[2] || challenges[0] || null;
 
-  const isDemoUser = userId === '550e8400-e29b-41d4-a716-446655440000';
-  const processedMonth = isDemoUser ? Math.max(18420, totalSum + 9415) : totalSum;
-  const receiptCount = isDemoUser ? Math.max(124, 118 + totalCount) : totalCount;
-  const closingCount = isDemoUser ? Math.max(82, 80 + approvedCount) : approvedCount;
+  const processedMonth = totalSum;
+  const receiptCount = totalCount;
+  const closingCount = approvedCount;
 
   const r2StatusLabel = !storage.r2Active
     ? 'Modo Local'

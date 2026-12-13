@@ -286,25 +286,11 @@ function createWorkspaceForUser(params: {
   };
 }
 
+const DEMO_MODE = typeof import.meta.env !== 'undefined' && import.meta.env.VITE_DEMO_MODE === 'true';
+
 function loadStore(): LocalStore {
   if (typeof window === 'undefined') {
-    const demoId = '550e8400-e29b-41d4-a716-446655440000';
-    return {
-      users: {
-        [demoId]: createWorkspaceForUser({
-          id: demoId,
-          name: 'Mariana Silva',
-          email: 'mariana.silva@copilotoobra.com.br',
-          phone: '(11) 98765-4321',
-          orgName: 'MS Gestão de Obras & Imóveis',
-          documentNumber: '04.252.011/0001-10',
-          password: 'Audita@123',
-          isDemo: true,
-        }),
-      },
-      sessions: {},
-      otps: {},
-    };
+    return { users: {}, sessions: {}, otps: {} };
   }
 
   try {
@@ -316,23 +302,22 @@ function loadStore(): LocalStore {
     // ignore corrupted local storage
   }
 
-  const demoId = '550e8400-e29b-41d4-a716-446655440000';
-  const initial: LocalStore = {
-    users: {
-      [demoId]: createWorkspaceForUser({
-        id: demoId,
-        name: 'Mariana Silva',
-        email: 'mariana.silva@copilotoobra.com.br',
-        phone: '(11) 98765-4321',
-        orgName: 'MS Gestão de Obras & Imóveis',
-        documentNumber: '04.252.011/0001-10',
-        password: 'Audita@123',
-        isDemo: true,
-      }),
-    },
-    sessions: {},
-    otps: {},
-  };
+  const initial: LocalStore = { users: {}, sessions: {}, otps: {} };
+
+  if (DEMO_MODE) {
+    const demoId = '550e8400-e29b-41d4-a716-446655440000';
+    initial.users[demoId] = createWorkspaceForUser({
+      id: demoId,
+      name: 'Mariana Silva',
+      email: 'mariana.silva@copilotoobra.com.br',
+      phone: '(11) 98765-4321',
+      orgName: 'MS Gestão de Obras & Imóveis',
+      documentNumber: '04.252.011/0001-10',
+      password: 'Audita@123',
+      isDemo: true,
+    });
+  }
+
   saveStore(initial);
   return initial;
 }

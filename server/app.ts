@@ -30,16 +30,27 @@ export function isAllowedOrigin(origin?: string): boolean {
   const normalized = origin.replace(/\/+$/, '');
   const appUrl = process.env.APP_URL?.replace(/\/+$/, '') || '';
   if (appUrl && normalized === appUrl) return true;
+
+  const isProduction = process.env.NODE_ENV === 'production';
+
   if (
     normalized === 'https://localhost' ||
     normalized === 'http://localhost' ||
     normalized === 'capacitor://localhost' ||
-    /^http:\/\/localhost:\d+$/.test(normalized) ||
-    /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(normalized) ||
-    /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(normalized)
+    /^http:\/\/localhost:\d+$/.test(normalized)
   ) {
-    return true;
+    return !isProduction;
   }
+
+  if (!isProduction) {
+    if (
+      /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(normalized) ||
+      /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(normalized)
+    ) {
+      return true;
+    }
+  }
+
   return false;
 }
 

@@ -64,8 +64,6 @@ export async function getAuditAlerts(req: Request, res: Response): Promise<void>
     allOpenAlerts.filter((a) => a.alert_type !== 'SOBREPRECO').length || allOpenAlerts.length;
   const integrityScore = Math.max(72, Math.min(100, 100 - allOpenAlerts.length));
 
-  const isDemoUser = userId === '550e8400-e29b-41d4-a716-446655440000';
-
   res.json({
     kpis: {
       riskTotal,
@@ -85,7 +83,7 @@ export async function getAuditAlerts(req: Request, res: Response): Promise<void>
       updated_at: new Date().toISOString(),
     },
     summary: {
-      approvedReceiptsCount: isDemoUser ? Math.max(79, 77 + approvedCount) : approvedCount,
+      approvedReceiptsCount: approvedCount,
       lastScanLabel:
         'Hoje às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
       savedMonth,
@@ -394,11 +392,7 @@ export async function exportForensicLog(req: Request, res: Response): Promise<vo
     .join('\n');
 
   const csvBuffer = Buffer.from('\uFEFF' + header + rows, 'utf-8');
-  try {
-    await saveExportArchive(userId, 'log_forense_auditoria.csv', csvBuffer, 'text/csv; charset=utf-8');
-  } catch {
-    // Continue response even if bucket archival fails transiently
-  }
+  await saveExportArchive(userId, 'log_forense_auditoria.csv', csvBuffer, 'text/csv; charset=utf-8');
 
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="log_forense_auditoria.csv"');
